@@ -3743,6 +3743,14 @@ static int64_t pts_sanitize(pts_sanitizer *s, int64_t hw_us, int64_t now_us,
             s->last_pub_pts = cand;
             return cand;
         }
+        /* a repeated stamp (the T23 frame source repeats a frame to hold its
+         * rate when the sensor delivers fewer) or one at most a frame older:
+         * keep the offset and step half a frame. The old path re-seated and
+         * stepped 1 us, below one 90 kHz tick: equal RTP timestamps */
+        if (skew <= skew_max_us && s->last_pub_pts - cand <= frame_us) {
+            s->last_pub_pts += frame_us / 2;
+            return s->last_pub_pts;
+        }
         /* hw unreliable here (backwards, frozen, or diverged from the wall
          * clock by more than skew_max): re-seat the offset so a subsequent good
          * frame re-locks the hw clock */
@@ -3753,14 +3761,12 @@ static int64_t pts_sanitize(pts_sanitizer *s, int64_t hw_us, int64_t now_us,
      * (not last+frame_us) makes this a hard ratchet-stop - last_pub_pts can
      * never climb past now_us, so a fast burst of stale/rejected frames (e.g. a
      * capture backlog drained faster than real time) cannot accumulate a growing
-     * forward lead. (frame_us is unused here now, but kept in the signature for
-     * the accept-path clamp and documentation.) Strictly monotonic: if now_us
-     * has not yet passed last_pub_pts, advance 1us and let real time catch up,
+     * forward lead. Strictly monotonic: if now_us has not yet passed
+     * last_pub_pts, advance one 90 kHz tick and let real time catch up,
      * bounded by skew_max. This matches the pre-A1 ms_now_us() publish behaviour
      * in the degraded (no usable hw timestamp) case. */
-    (void)frame_us;
     int64_t pts = now_us;
-    if (pts <= s->last_pub_pts) pts = s->last_pub_pts + 1;   /* strict monotonic guard */
+    if (pts <= s->last_pub_pts) pts = s->last_pub_pts + 12;  /* strict monotonic guard */
     s->last_pub_pts = pts;
     return pts;
 }

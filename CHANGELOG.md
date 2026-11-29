@@ -30,6 +30,14 @@ semantic versioning.
 
 ### Fixed
 
+- RTSP/fMP4/WebRTC video: two frames with the same capture timestamp got
+  timestamps 1 us apart, below one 90 kHz RTP tick, so clients saw equal dts
+  (ffmpeg/Frigate `non monotonically increasing dts ... A >= A`). The T23
+  frame source repeats a frame to hold the stream rate when fewer sensor
+  frames arrive; on a loaded QC3 (T23DL, OpenIMP) about 1 frame in 10. A
+  repeated or slightly older stamp now advances by half a frame and keeps
+  the clock offset; the last-resort step is one tick (12 us).
+
 - RTSP and WebRTC: the RTCP sender report paired each media timestamp with
   the packet's publish time, which includes the capture-to-publish delay. A
   thread that ran late and then published a backlog moved that pairing by

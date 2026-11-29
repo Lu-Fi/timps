@@ -1382,6 +1382,12 @@ Shared facts:
 > SR. **Since the next release** the SR uses the least-delayed packet of a
 > 5-10 s window (measured on a T23DL without load: 1 + 20 warnings → 0 + 0).
 > Many warnings while the camera is overloaded are a load problem (§2.3).
+>
+> Warnings of the form `A >= A` (equal dts) come from a second cause: two
+> frames with the same capture timestamp (the T23 frame source repeats a
+> frame when the sensor delivers fewer than the stream rate). Up to v1.13.0
+> timps stepped the second one by 1 us, below one RTP tick. **Since the next
+> release** it steps half a frame.
 
 > **At the RTSP client limit the server answers a bare
 > `RTSP/1.0 503 Service Unavailable`** and closes the socket. Some older
