@@ -6,7 +6,7 @@ firmware. Everything here is verified against the `main` branch of
 <https://github.com/Lu-Fi/timps> and against `package/timps/` in a thingino
 firmware tree.
 
-Applies to timps v1.13.0 (source: `main`, 2026-11-21)
+Applies to timps v1.13.1 (source: `main`, 2026-11-29)
 
 A statement marked **since vX** is new in that release — on an older camera
 describe the previous behaviour. Changes of v1.11.0, v1.11.1 and v1.12.0 in `CHANGELOG.md` are marked
@@ -1537,7 +1537,7 @@ There is also a QA harness in the repo:
   rotated T31 stream; that was fixed 2026-07-23. The limit is the top band
   (`video.<N>.rotate_path` = `band`), see the rotation problems above.
 - **T23 in direct mode** (`tx-isp-t23` `direct_mode=1`): up to v1.13.0 stream 0
-  has no overlays and no privacy masks. **Since the next release** timps draws
+  has no overlays and no privacy masks. **Since v1.13.1** timps draws
   them with the ISP OSD and the ISP mask blocks (max 8 + 4, masks opaque);
   tested on a T23DL with OpenIMP, not with the vendor libimp.
 - When unsure whether a feature exists on a user's camera, say so and ask for

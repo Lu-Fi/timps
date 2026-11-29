@@ -6,6 +6,8 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-11-29
+
 ### Added
 
 - Audio input: a warning `audio in: N capture gap(s), M ms lost in the last 60s
@@ -23,7 +25,8 @@ semantic versioning.
   `IMP_ISP_Tuning_SetAeComp`, bound weak like `image.dpc_strength`: a vendor
   libimp (1.0.33, no such export) reports the key unsupported, and vendor
   T21 builds are byte-identical. Needs an open-tx-isp with the T21 AE
-  target compensation (an older kernel module ignores the value). Measured on
+  target compensation (open-tx-isp `next` since 3ba242db9; an older kernel
+  module ignores the value). Measured on
   a T21N/jxf23 at 5000 K: mean luma 99 / 106 / 118 / 129 / 144 / 159 at
   40 / 64 / 96 / 128 / 160 / 200, 4-5 s per step; 230 and 255 not measured
   as single points. OpenIMP T21 binary +4 B.
@@ -7388,7 +7391,8 @@ camera before fleet rollout.
   TrueType OSD, motion detection, RTSP-Digest / HTTP-Basic auth. Ingenic
   headers via the `ingenic-headers` submodule.
 
-[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.0...HEAD
+[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.1...HEAD
+[1.13.1]: https://github.com/Lu-Fi/timps/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/Lu-Fi/timps/compare/v1.12.1...v1.13.0
 [1.12.1]: https://github.com/Lu-Fi/timps/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/Lu-Fi/timps/compare/v1.11.1...v1.12.0

@@ -15,7 +15,7 @@ not do.
   HTTP-Control-API, Streaming-Protocols, Day-Night, Audio, Motion-Detection,
   Recording-Timelapse, Rate-Control-\*, Building, Logging, Testing-QA,
   Platform-SDK-Support)
-* Applies to timps v1.13.0 (2026-11-21);
+* Applies to timps v1.13.1 (2026-11-29);
   stripped `timpsd` about 410 KB (410 108 bytes: mipsel, T31 with
   vendor libimp, WebRTC, TLS and rotation on; state of `main` 2026-10-06).
   Statements marked **since vX** are new in that release – on a
@@ -238,7 +238,7 @@ not do.
   `temper_strength` (**since v1.10.0**). **Since v1.12.0** T40 has
   `ae_compensation` (AE target as on T41) and `max_again` (upper limit of the
   analogue AE gain, 1024 × 2^(value/32)), with vendor and
-  OpenIMP libimp. **Since the next release** T21 with OpenIMP has
+  OpenIMP libimp. **Since v1.13.1** T21 with OpenIMP has
   `ae_compensation` (weak import, unsupported on the vendor libimp; needs
   an open-tx-isp with the T21 AE target compensation).
   *Availability:* per key (vendor libimp and OpenIMP unless marked; `caps.image` on the
@@ -613,7 +613,7 @@ On a stream rotated 90/270 with the vendor libimp, overlays and privacy masks
 cover only the top band (`video.<N>.rotate_path` = `band`).
 On T23 in direct mode (`tx-isp-t23` `direct_mode=1`, main stream over IVDC)
 the main stream's frames never sit in memory, so the normal OSD cannot draw
-on them. **Since the next release** timps then draws stream 0's overlays with
+on them. **Since v1.13.1** timps then draws stream 0's overlays with
 the ISP OSD and its privacy masks with the ISP mask blocks, like the vendor
 SDK (Lu-Fi/openimp#808). Up to 8 overlays and 4 masks, both stacks. Masks are
 opaque there: the alpha byte of `color` is ignored. Tested on a T23DL with

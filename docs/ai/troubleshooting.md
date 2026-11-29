@@ -928,7 +928,7 @@ privacy regions, `MS_MAX_STR` = 64 bytes per string field.
 | `osd updater thread create failed - overlays will not update` | Static OSD only from here on. |
 | `osd item N: no region on stream M (disabled at startup) - enable persisted, applies on restart` | An OSD **item** disabled at boot has no region, so enabling it live cannot work. Restart. |
 | `privacy N: no region on stream M (OSD+privacy off at startup) - persisted, applies on restart` | **Not** the same rule — see below. |
-| `stream 0: T23 direct mode, overlays and privacy masks drawn by the ISP OSD` | **Since the next release**, T23 with `direct_mode=1`: stream 0 uses the ISP OSD instead of `IMP_OSD` (§12.9). Masks are opaque there (the alpha byte of `color` is ignored). On v1.13.0 and older, stream 0 shows no overlays and no masks in direct mode: upgrade. |
+| `stream 0: T23 direct mode, overlays and privacy masks drawn by the ISP OSD` | **Since v1.13.1**, T23 with `direct_mode=1`: stream 0 uses the ISP OSD instead of `IMP_OSD` (§12.9). Masks are opaque there (the alpha byte of `color` is ignored). On v1.13.0 and older, stream 0 shows no overlays and no masks in direct mode: upgrade. |
 
 **The two are different, and conflating them sends users on a needless
 restart.** `imp_osd_setup()` creates a region for each OSD item **only if that
@@ -1379,7 +1379,7 @@ Shared facts:
 > (mostly on the video track, a few ms each): up to v1.13.0 the RTCP sender
 > report paired the media time with the packet's publish time, so a late
 > publish thread moved the mapping, and ffmpeg re-times the stream on every
-> SR. **Since the next release** the SR uses the least-delayed packet of a
+> SR. **Since v1.13.1** the SR uses the least-delayed packet of a
 > 5-10 s window (measured on a T23DL without load: 1 + 20 warnings → 0 + 0).
 > Many warnings while the camera is overloaded are a load problem (§2.3).
 >
@@ -2660,7 +2660,7 @@ mbedTLS.
 Latest release in `CHANGELOG.md` is **1.13.0 (2026-11-21)**. The table
 below stops at 1.9.28; for a fix after that, the "since vX" mark in this
 file or the `CHANGELOG.md` heading the entry sits under is the upgrade target,
-and "since the next release" means not released yet. Two caveats before
+and "since v1.13.1" means not released yet. Two caveats before
 quoting a released version at a user:
 
 - `CHANGELOG.md` **jumps from `[1.2.0]` to `[1.5.0]`**. The 1.3.x/1.4.x fixes
@@ -2920,7 +2920,7 @@ curl -s -X POST -H "X-Timps-Token: $T" http://<cam>:8880/control \
 | `audio input unavailable` | E | No mic pipeline this run. | §6.1 |
 | `IMP_AI_Enable failed` / `IMP_AI_SetChnParam failed` / `IMP_AI_EnableChn failed` | E | AI bring-up failed. | §6.1 |
 | `no audio frames received - disabling audio input` | E | The AI reported success but never delivered. Audio is no longer advertised. | §6.1 |
-| `audio in: %u capture gap(s), %lld ms lost in the last 60s (reader too slow)` | W | **Since the next release.** Two captured audio frames (40 ms each) were more than 60 ms apart: the AI ring (`MS_AI_FRM_NUM` 6 frames, 240 ms) overran because the audio thread read too late, usually CPU load. Clients hear a gap; A/V sync holds (`audio_gap_resync`). At most one line per 60 s. | Reduce load (fewer streams/clients, lower bitrate). Occasional single gaps are harmless. |
+| `audio in: %u capture gap(s), %lld ms lost in the last 60s (reader too slow)` | W | **Since v1.13.1.** Two captured audio frames (40 ms each) were more than 60 ms apart: the AI ring (`MS_AI_FRM_NUM` 6 frames, 240 ms) overran because the audio thread read too late, usually CPU load. Clients hear a gap; A/V sync holds (`audio_gap_resync`). At most one line per 60 s. | Reduce load (fewer streams/clients, lower bitrate). Occasional single gaps are harmless. |
 | `audio.alc_gain unsupported on this platform (ignored)` | W | `IMP_AI_SetAlcGain` exists on T21/T31/C100 only. | §6.7 |
 | `no AAC encoder (build with USE_FAAC) -> using PCMU (G.711u)` | W | No AAC in this build. | §6.2 |
 | `faac_encoder_open failed (%s) -> PCMU` | W | The AAC encoder would not open. | §6.2 |
@@ -2951,10 +2951,10 @@ curl -s -X POST -H "X-Timps-Token: $T" http://<cam>:8880/control \
 | `osd updater thread create failed - overlays will not update` | E | Static OSD only from now on. | Restart. |
 | `osd item %d: no region on stream %d (disabled at startup) - enable persisted, applies on restart` | W | **An item disabled at boot has no region, so it cannot be enabled live.** | Restart. §2.7 |
 | `privacy %d: no region on stream %d (OSD+privacy off at startup) - persisted, applies on restart` | W | **Not** the OSD-item rule. All four privacy regions are pre-created (hidden when disabled) whenever the stream has an OSD group, so masks are normally live. This fires only when the stream has **no group at all** — `osd.enabled = 0` *and* no privacy region enabled at boot — or when `CreateRgn` failed. | Enable OSD or one privacy region in the file and restart **once**; after that every mask is live. §2.7 |
-| `stream 0: T23 direct mode, overlays and privacy masks drawn by the ISP OSD` | I | **Since the next release.** T23 with `tx-isp-t23` `direct_mode=1`: stream 0's frames never sit in memory, so its overlays go to the ISP OSD and its masks to the ISP mask blocks (max 8 + 4; masks opaque). Not on a rotated stream 0. | None. Up to v1.13.0 stream 0 had no overlays or masks in direct mode. |
-| `stream 0: ISP OSD regions re-sent after the first frame` / `stream 0: ISP OSD regions re-sent 2 s after channel 0 start` | I | **Since the next release.** The driver takes OSD blocks only after channel 0 has streamed, so after a cold boot the first send can be dropped; timps sends all regions again at the first frame and once more 2 s after channel 0 starts. One of each per start is normal. | None. |
-| `ISP OSD item %d (%dx%d at %d,%d) not shown` | W | **Since the next release**, T23 direct mode: the ISP refused this overlay (`SetOsdRgnAttr`/`ShowOsdRgn`/`UpdateRgnAttrData_ISP` failed). Size and position are in the line. | Move or shrink the item; if every item fails right after boot, check for the re-send lines above. |
-| `ISP mask %d on stream 0 not applied` | W | **Since the next release**, T23 direct mode: `IMP_ISP_Tuning_SetMaskBlock` failed for privacy region %d. | Check the region lies inside the frame; up to 4 masks. |
+| `stream 0: T23 direct mode, overlays and privacy masks drawn by the ISP OSD` | I | **Since v1.13.1.** T23 with `tx-isp-t23` `direct_mode=1`: stream 0's frames never sit in memory, so its overlays go to the ISP OSD and its masks to the ISP mask blocks (max 8 + 4; masks opaque). Not on a rotated stream 0. | None. Up to v1.13.0 stream 0 had no overlays or masks in direct mode. |
+| `stream 0: ISP OSD regions re-sent after the first frame` / `stream 0: ISP OSD regions re-sent 2 s after channel 0 start` | I | **Since v1.13.1.** The driver takes OSD blocks only after channel 0 has streamed, so after a cold boot the first send can be dropped; timps sends all regions again at the first frame and once more 2 s after channel 0 starts. One of each per start is normal. | None. |
+| `ISP OSD item %d (%dx%d at %d,%d) not shown` | W | **Since v1.13.1**, T23 direct mode: the ISP refused this overlay (`SetOsdRgnAttr`/`ShowOsdRgn`/`UpdateRgnAttrData_ISP` failed). Size and position are in the line. | Move or shrink the item; if every item fails right after boot, check for the re-send lines above. |
+| `ISP mask %d on stream 0 not applied` | W | **Since v1.13.1**, T23 direct mode: `IMP_ISP_Tuning_SetMaskBlock` failed for privacy region %d. | Check the region lies inside the frame; up to 4 masks. |
 
 ### 12.10 `MOTION` (`src/hal/imp_motion.c`)
 
