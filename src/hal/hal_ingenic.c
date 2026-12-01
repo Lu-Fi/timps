@@ -1532,6 +1532,7 @@ static void fcrop_az_cycle(vchan *vc, int receiving)
     if (receiving && IMP_Encoder_StartRecvPic(ch) == 0) {
         vc->idr_req = 0;
         IMP_Encoder_RequestIDR(ch);
+        hub_note_forced_idr(ch);
     }
     if (rc == 0) {
         __atomic_and_fetch(&g_az_stale, ~b, __ATOMIC_RELAXED);
@@ -3869,6 +3870,7 @@ static void *video_thread(void *arg)
                 dbg_startfail=0; receiving=1;
                 dbg_pollfail=0; dbg_recover_fails=0;
                 vc->idr_req=0; IMP_Encoder_RequestIDR(vc->chn);
+                hub_note_forced_idr(vc->chn);
                 LOGI(MOD,"video chn%d streaming",vc->chn);
                 roi_start(vc);
                 fcrop_stream_kick();
@@ -3950,6 +3952,7 @@ static void *video_thread(void *arg)
                     }
                     if (IMP_Encoder_StartRecvPic(vc->chn)==0){
                         vc->idr_req=0; IMP_Encoder_RequestIDR(vc->chn);
+                        hub_note_forced_idr(vc->chn);
                         dbg_first=0;             /* log the recovered first frame */
                         roi_start(vc);
                     } else {

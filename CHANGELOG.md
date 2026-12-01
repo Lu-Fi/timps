@@ -6,6 +6,18 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- fMP4 (`/stream.mp4`): the first client on an idle stream got three IDR
+  frames in a row (Lu-Fi/openimp#874). The HAL's own IDR at encoder start
+  was not charged to the hub's IDR clock, so the SPS/PPS warmup and the
+  client's start request each forced another one. The HAL now stamps its
+  IDRs, and the fMP4 start skips its request when a keyframe already reached
+  the client's queue. T23 (OpenIMP) first frames before/after: I,I,I /
+  I,P,P. RTSP, WebRTC and SRT skip the warmup IDR now too, but their own
+  start request is unchanged and can still add one IDR about 0.5 s after the
+  first. T23 OpenIMP binary +384 B code.
+
 ## [1.13.1] - 2026-11-29
 
 ### Added

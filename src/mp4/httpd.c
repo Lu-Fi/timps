@@ -474,6 +474,8 @@ static void stream_mp4(hconn *c, int chn)
         c->tr = NULL;
         return;
     }
+    /* a keyframe published from here on is in q (hub_request_idr_since) */
+    int64_t key_since_us = ms_now_us();
     /* M-1: publish the queue this connection is about to block on, from here
      * to the fanqueue_free() below - EVERY wait in this function is a wait on
      * it, including the two setup loops. Closing it is the wake-up that works
@@ -545,6 +547,7 @@ static void stream_mp4(hconn *c, int chn)
             pkt_unref(p);
         }
         if (!want_audio) LOGW(MOD,"no AAC within warmup -> video-only mp4");
+        key_since_us = ms_now_us();              /* the warmup discarded q */
     }
     if (want_audio) {
         mux.has_audio = 1;
@@ -555,7 +558,7 @@ static void stream_mp4(hconn *c, int chn)
         hub_unsubscribe(HUB_AUDIO_SRC, &q);             /* stop pulling audio */
         can_audio = 0;
     }
-    hub_request_idr(chn);                               /* fresh keyframe after warmup */
+    hub_request_idr_since(chn, key_since_us);           /* fresh keyframe after warmup */
 
     if (csend(c, rh, rhn)<0) goto out;
 

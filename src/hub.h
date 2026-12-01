@@ -112,6 +112,14 @@ void        hub_request_idr(int src);
  * start gate, so the client's own hub_request_idr() right after is not
  * deferred behind it. */
 void        hub_request_idr_warmup(int src);
+/* The HAL forced a keyframe itself (encoder start/restart): charge it to the
+ * stream's IDR clock, so a warm-up or start request in the same moment does
+ * not ask the encoder for a second one (each request is one more IDR). */
+void        hub_note_forced_idr(int src);
+/* hub_request_idr(), unless a keyframe was published at or after since_us.
+ * since_us = ms_now_us() taken after the caller's hub_subscribe(): such a
+ * keyframe is already in the caller's queue. */
+void        hub_request_idr_since(int src, int64_t since_us);
 
 /* Minimum spacing between IDRs forced by drop RECOVERY. One second is exactly
  * the cadence rtsp.c/httpd.c/record.c each already promised themselves, so a

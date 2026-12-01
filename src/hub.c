@@ -20,6 +20,7 @@ static pthread_mutex_t  g_idr_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t          g_idr_last_us[MS_MAX_VSTREAM];
 static int64_t          g_idr_due_us[MS_MAX_VSTREAM];   /* valid while pending */
 static volatile int     g_idr_pending[MS_MAX_VSTREAM];
+static int64_t          g_key_us[MS_MAX_VSTREAM];       /* last keyframe publish */
 
 /* 1 = issue now; else the request is coalesced until last+min_us (the
  * earliest of all pending deadlines wins), never dropped - see hub_tick */
@@ -44,6 +45,26 @@ void hub_request_idr(int src)
     if ((unsigned)src < MS_MAX_VSTREAM && !idr_gate(src, HUB_IDR_START_MIN_US))
         return;
     if (g_idr_cb) g_idr_cb(src);
+}
+
+void hub_request_idr_since(int src, int64_t since_us)
+{
+    if ((unsigned)src < MS_MAX_VSTREAM) {
+        pthread_mutex_lock(&g_idr_lock);
+        int have = g_key_us[src] && g_key_us[src] >= since_us;
+        pthread_mutex_unlock(&g_idr_lock);
+        if (have) return;
+    }
+    hub_request_idr(src);
+}
+
+void hub_note_forced_idr(int src)
+{
+    if ((unsigned)src >= MS_MAX_VSTREAM) return;
+    int64_t now = ms_now_us();
+    pthread_mutex_lock(&g_idr_lock);
+    g_idr_last_us[src] = now;
+    pthread_mutex_unlock(&g_idr_lock);
 }
 
 /* Its own clock, never g_idr_last_us: the keyframe it produces lands in a
@@ -85,10 +106,11 @@ int hub_request_idr_recovery(int src)
  * waiting for: consumers resync on it. Without cancelling the request here,
  * hub_tick() would force a SECOND IDR one interval later into an encoder whose
  * consumers have already recovered - so a single overflow burst cost two. */
-static void hub_note_keyframe(int src)
+static void hub_note_keyframe(int src, int64_t now)
 {
-    if ((unsigned)src >= MS_MAX_VSTREAM || !g_idr_pending[src]) return;
+    if ((unsigned)src >= MS_MAX_VSTREAM) return;
     pthread_mutex_lock(&g_idr_lock);
+    g_key_us[src] = now;
     g_idr_pending[src] = 0;
     pthread_mutex_unlock(&g_idr_lock);
 }
@@ -626,7 +648,7 @@ static int hub_prepare_locked(hub_source *s, int src,
 {
     int nsub_snap;
     *pushing = 0;
-    if (media == MS_MEDIA_VIDEO && keyframe) hub_note_keyframe(src);
+    if (media == MS_MEDIA_VIDEO && keyframe) hub_note_keyframe(src, now);
     hub_tick(src, now);
     pthread_mutex_lock(&s->lock);
     if (media == MS_MEDIA_VIDEO) {

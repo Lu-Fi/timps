@@ -204,6 +204,47 @@ static void t_warmup_flood_bounded(void)
     ck_eq(g_idr[src] - base, 3, "no warm-up right after a start request");
 }
 
+/* An fMP4 client on a stopped encoder: the HAL forces an IDR when it starts
+ * the encoder, then the client's warm-up and start requests follow within a
+ * few frames. Each request is latched by libimp, so the stream used to start
+ * I,I,I (openimp #874). The HAL's own IDR counts on the clock, and a start
+ * request whose keyframe is already queued is not sent. */
+static void t_encoder_start_one_idr(void)
+{
+    static const uint8_t ps_au[] = {
+        0,0,0,1, 0x67, 0x64, 0x00, 0x28,
+        0,0,0,1, 0x68, 0xee, 0x3c, 0x80,
+        0,0,0,1, 0x65, 0x11, 0x22, 0x33 };
+    const int src = 1;
+    fanqueue q;
+    cur = "encoder start: one IDR for start + warm-up + start request";
+    usleep(HUB_IDR_RECOVERY_MIN_US * 2);
+    hub_set_video_params(src, MS_VC_H264, 640, 480, 15);   /* cold */
+    ck_eq(fanqueue_init(&q, 8), 0, "init queue");
+    ck_eq(hub_subscribe(src, &q), 0, "subscribe");
+    int64_t since = ms_now_us();
+    int base = g_idr[src];
+    hub_note_forced_idr(src);              /* HAL: StartRecvPic + RequestIDR */
+    hub_request_idr_warmup(src);
+    ck_eq(g_idr[src] - base, 0, "warm-up skipped after the HAL's IDR");
+    hub_publish(src, ps_au, sizeof ps_au, ms_now_us(), 1,
+                MS_MEDIA_VIDEO, ms_now_us());
+    hub_request_idr_since(src, since);
+    ck_eq(g_idr[src] - base, 0, "start request skipped, keyframe is queued");
+    usleep(HUB_IDR_START_MIN_US * 2);
+    publish(src, 0);
+    ck_eq(g_idr[src] - base, 0, "nothing deferred either");
+
+    cur = "encoder start: a discarded keyframe is still re-requested";
+    usleep(HUB_IDR_RECOVERY_MIN_US * 2);
+    base = g_idr[src];
+    hub_request_idr_since(src, ms_now_us());
+    ck_eq(g_idr[src] - base, 1, "no keyframe since: request goes out");
+    publish(src, 1);
+    hub_unsubscribe(src, &q);
+    fanqueue_free(&q);
+}
+
 /* A consumer blocked in send never pops again, so it cannot report its own
  * drops; the hub has to count them at the push that evicted. A queue never
  * registered with hub_count_drops() is not counted. */
@@ -240,6 +281,7 @@ int main(void)
     t_start_requests_coalesce();
     t_cold_start_warmup_does_not_defer_start();
     t_warmup_flood_bounded();
+    t_encoder_start_one_idr();
     t_stalled_consumer_counted();
 
     printf("\n%d/%d checks passed\n", checks - failures, checks);
