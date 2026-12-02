@@ -778,7 +778,11 @@ Three separate mechanisms, all real:
    less than 500 ms ago, in which case they are coalesced the same way; and
    `DESCRIBE` and the fMP4 player page only ask while the stream is cold (that
    request does not arm the 500 ms limit, so the client's own start IDR right
-   after is not delayed). So a
+   after is not delayed). **Since v1.13.2** the IDR the HAL itself forces
+   when an encoder starts (also on watchdog and AutoZoom restarts) counts as
+   such a forced IDR, so the cold-stream request is skipped then, and a fresh
+   fMP4 `GET` skips its start IDR when a keyframe already reached its queue
+   (Lu-Fi/openimp#874: the first fMP4 client got I,I,I). So a
    client reconnecting in a loop, or a monitor hammering `DESCRIBE`, can no
    longer turn every frame into a keyframe. A single slow consumer heals exactly as fast as
    on v1.9.18; what changes is the multi-consumer case, which is where the
@@ -2657,10 +2661,10 @@ mbedTLS.
 
 ### 11.7 Upgrade targets — "upgrade to ≥ vX"
 
-Latest release in `CHANGELOG.md` is **1.13.0 (2026-11-21)**. The table
+Latest release in `CHANGELOG.md` is **1.13.2 (2026-12-02)**. The table
 below stops at 1.9.28; for a fix after that, the "since vX" mark in this
 file or the `CHANGELOG.md` heading the entry sits under is the upgrade target,
-and "since v1.13.1" means not released yet. Two caveats before
+and "since the next release" means not released yet. Two caveats before
 quoting a released version at a user:
 
 - `CHANGELOG.md` **jumps from `[1.2.0]` to `[1.5.0]`**. The 1.3.x/1.4.x fixes

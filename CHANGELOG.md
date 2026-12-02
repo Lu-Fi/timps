@@ -6,6 +6,8 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-02
+
 ### Fixed
 
 - fMP4 (`/stream.mp4`): the first client on an idle stream got three IDR
@@ -14,7 +16,8 @@ semantic versioning.
   client's start request each forced another one. The HAL now stamps its
   IDRs, and the fMP4 start skips its request when a keyframe already reached
   the client's queue. T23 (OpenIMP) first frames before/after: I,I,I /
-  I,P,P. RTSP, WebRTC and SRT skip the warmup IDR now too, but their own
+  I,P,P; T21 (OpenIMP), several IDRs at the first sub-stream start: 2 of 6
+  starts / 0 of 6. RTSP, WebRTC and SRT skip the warmup IDR now too, but their own
   start request is unchanged and can still add one IDR about 0.5 s after the
   first. T23 OpenIMP binary +384 B code.
 
@@ -7403,7 +7406,8 @@ camera before fleet rollout.
   TrueType OSD, motion detection, RTSP-Digest / HTTP-Basic auth. Ingenic
   headers via the `ingenic-headers` submodule.
 
-[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.1...HEAD
+[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.2...HEAD
+[1.13.2]: https://github.com/Lu-Fi/timps/compare/v1.13.1...v1.13.2
 [1.13.1]: https://github.com/Lu-Fi/timps/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/Lu-Fi/timps/compare/v1.12.1...v1.13.0
 [1.12.1]: https://github.com/Lu-Fi/timps/compare/v1.12.0...v1.12.1
