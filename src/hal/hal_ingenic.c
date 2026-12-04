@@ -640,7 +640,10 @@ static int fs_teardown(int chn)
  * under that lock; and the enable edge takes g_isp_lock itself in
  * fs_edge_relatch(), so a caller already holding it would deadlock). */
 #define FS0_KICK_US 500000
-static void fs_kick_chn0(void)
+/* wait=0 (boot): the hold above already keeps chn0 on for the kick time, and
+ * nothing at boot needs the latch before ing_start returns - waiting only
+ * delayed httpd/rtsp by 0.5 s (openimp#1170). */
+static void fs_kick_chn0(int wait)
 {
     /* the latch belongs to the ISP's direct-output channel 0; per-stream
      * imp_chn maps stream 0 -> fs chn 0 (see fs_create) */
@@ -651,6 +654,7 @@ static void fs_kick_chn0(void)
     pthread_mutex_unlock(&g_fs_mtx);
     if (r != FSR_EDGE) return;
     fs_edge_relatch(0);
+    if (!wait) return;
     usleep(FS0_KICK_US);
     pthread_mutex_lock(&g_fs_mtx);
     fsr_kick_end(&g_fsr, ms_now_us(), MS_IDLE_STOP_US);
@@ -2297,9 +2301,14 @@ static void apply_image_tuning(void)
          * reference after the fps is set (ae_it_max_reset), and the frame-path
          * supervisor armed at the end of ing_start makes the first write. */
     };
-    for (size_t i=0;i<sizeof keys/sizeof keys[0];i++)
+    for (size_t i=0;i<sizeof keys/sizeof keys[0];i++) {
+        /* no FS exists yet, so the flip cannot latch here; chn0's first enable
+         * edge sets it (fs_edge_relatch). Each Set can wait 120 ms (#1170). */
+        if (g_hcfg->video[0].enabled && (!strcmp(keys[i],"hflip") || !strcmp(keys[i],"vflip")))
+            continue;
         if (!isp_apply_image(keys[i]))
             LOGD(MOD,"image.%s unsupported on this platform (skipped)",keys[i]);
+    }
     const ms_image_cfg *im = &g_hcfg->image;
 #if defined(ISP_HAS_COLORFX) || defined(ISP_HAS_SCENE)
     /* 0 is the driver default: only touch colorfx/scene when set, so an
@@ -5689,7 +5698,7 @@ static int ing_control(const char *key, const char *val)
          * idle, fine for /control connection threads and the daynight thread). Kept INLINE
          * (not deferred to commit) because daynight.c calls hub_control(
          * "image.running_mode") directly, without a hub_control_commit(). */
-        if (ok && !strcmp(k,"running_mode")) fs_kick_chn0();
+        if (ok && !strcmp(k,"running_mode")) fs_kick_chn0(1);
         /* hflip/vflip are the same latch class (fs_kick_chn0): a boot-time or
          * chn0-idle apply otherwise never takes effect. Coalesce to a single
          * kick in ing_control_commit() so a POST carrying both hflip and vflip
@@ -5956,7 +5965,7 @@ static void ing_control_commit(void)
      * already streaming (see fs_kick_chn0). Not under g_isp_lock. */
     if (g_isp_flip_kick_pending){
         g_isp_flip_kick_pending = 0;
-        fs_kick_chn0();
+        fs_kick_chn0(1);
         LOGI(MOD,"ISP flip latch kicked (batched, once per request)");
         imp_osd_flip_changed();
     }
@@ -6235,7 +6244,7 @@ static int ing_start(const ms_config *cfg)
 #ifndef FCROP_AUTOZOOM
     fcrop_boot();   /* every channel exists: the SDK checks one can show the window */
 #endif
-    fs_kick_chn0();
+    fs_kick_chn0(0);
     /* image.ae_it_max_us is a harder case than the kick above can serve: it
      * needs the write to land while frames are being DELIVERED, and at the end
      * of bring-up nothing is consuming yet. Arm the frame-path supervisor

@@ -6,6 +6,19 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Start: httpd/RTSP no longer wait for the 500 ms chn0 latch kick at the end
+  of the pipeline start (it only applies with `general.fs_keepalive` off, the
+  default except on T23/T40/T41 with OpenIMP), and `image.hflip`/`image.vflip`
+  are set once per start instead of twice (each set can wait 120 ms in
+  OpenIMP). Lu-Fi/openimp#1170. T20 (OpenIMP), start to first `/snapshot.jpg`:
+  1.81-1.90 s -> 1.15-1.17 s with keepalive off, 1.43 -> 1.17 s with it on;
+  T23 (OpenIMP, keepalive on): 0.36 s before and after. The earlier first
+  JPEG is darker: auto exposure ramps from sensor start, so a well-exposed
+  picture comes no sooner (T20: mean luma ~100 at ~2.7 s either way). T30
+  OpenIMP binary +96 B code.
+
 ## [1.13.2] - 2026-12-02
 
 ### Fixed
