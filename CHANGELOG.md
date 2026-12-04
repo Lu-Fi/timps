@@ -6,6 +6,17 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- T23: `image.hflip`/`image.vflip` from the config were often not applied at
+  start (Lu-Fi/openimp#1180). Every FrameSource channel start rewrites the
+  scaler register that holds the flip from its active value, and the flip
+  set at the chn0 enable only becomes active at the next frame start, so
+  the chn1 start ~30 ms later reverted it. timps now sets the flip again
+  after every channel's enable edge on T23. Measured on a T23 (OpenIMP,
+  vendor-equal driver), `hflip = 1` with stream 1 on: mirrored after 0 of 3
+  starts before, 10 of 10 after. T23 OpenIMP binary +80 B code.
+
 ### Changed
 
 - Start: httpd/RTSP no longer wait for the 500 ms chn0 latch kick at the end

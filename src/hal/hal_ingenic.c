@@ -524,6 +524,17 @@ static void fs_edge_relatch(int chn)
         ae_it_max_arm();
         imp_osd_isp_rearm();
     }
+#ifdef PLATFORM_T23
+    /* every channel start read-modify-writes the scaler register that holds
+     * the flip, reading back the active value until the next frame start, so a
+     * flip set just before another channel starts is lost (openimp#1180) */
+    else if (g_hcfg) {
+        pthread_mutex_lock(&g_isp_lock);
+        isp_apply_image("hflip");
+        isp_apply_image("vflip");
+        pthread_mutex_unlock(&g_isp_lock);
+    }
+#endif
 }
 static void fs_use(int chn)
 {
