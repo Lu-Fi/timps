@@ -1197,7 +1197,6 @@ static char g_why[80];
 enum { S_BOOT = -1, S_DAY = 0, S_NIGHT = 1, S_LOOK = 2, S_CHECK = 3 };
 
 #define SD_HOLD_MS    30000     /* an idle day reading must hold this long */
-#define SD_JUMP_HOLD_MS 20000   /* a jump must hold this long (12 s headlights do not) */
 #define SD_DEEP_MS    6000      /* a deep dark day reading switches after this */
 #define SD_JUMP_CHECK 0.50f     /* jump bar where the answer costs a click (no LED) */
 #define SD_B_REL      0.85f     /* after a railed check: look again below this share */
@@ -1584,6 +1583,8 @@ static void *dn_thread(void *arg)
             if (cycled || (ds_at && !ds_done)) break;
             int jump = 0, cdk = 0;
             float jb = irp ? 1.0f - (float)dn->jump_pct / 100.0f : SD_JUMP_CHECK;
+            /* 20 s default: 12 s headlights do not hold */
+            int64_t jhold = (int64_t)dn->jump_hold_s * 1000;
             /* a lamp lit within the settle after a look or a check is no
              * reference: the level before them is, so the lamp jumps. A
              * railed dark reading is a reference too: without one a room
@@ -1609,7 +1610,11 @@ static void *dn_thread(void *arg)
             int step = A > 0.0f && s > 0.0f && s < A * jb;
             if (step || near) {
                 if (!hold) hold = now;
-                jump = now - hold >= SD_JUMP_HOLD_MS;
+                /* the smoother trails a light that went off by seconds:
+                 * the raw reading must still be under the line, else the
+                 * look finds the scene dark again (garage T31: 4 of 11) */
+                jump = now - hold >= jhold &&
+                       (!step || sm.d <= 0.0f || sm.d < A * jb);
             } else hold = 0;
             if (jump && step) B = -1.0f;    /* new light: the bar was for the old one */
             if (Kf > 0.0f && Lf > 0.0f && s > Lf * SD_KF_GONE) Kf = -1.0f;
@@ -1629,7 +1634,7 @@ static void *dn_thread(void *arg)
                 /* darker but differently coloured: a lamp while other
                  * cameras' infrared went off. Look, do not adopt it. */
                 if (irp && Crg > 0.0f && cdev > (float)dn->color_pct && chold &&
-                    now - chold >= SD_JUMP_HOLD_MS && !locked && now >= c_next) {
+                    now - chold >= jhold && !locked && now >= c_next) {
                     LOGD(MOD, "colour moved %.1f %% while the scene got darker", (double)cdev);
                     B = -1.0f;              /* new light: judge it by day_gain */
                     cdk = 1;
@@ -1645,7 +1650,7 @@ static void *dn_thread(void *arg)
                 if (cdev > (float)dn->color_pct) {
                     if (!chold) chold = now;
                     /* back to the colour a look has just judged night: no look */
-                    if (Prg > 0.0f && now - chold >= SD_JUMP_HOLD_MS &&
+                    if (Prg > 0.0f && now - chold >= jhold &&
                         200.0f * fmaxf(fabsf(rg / Prg - 1.0f), fabsf(bg / Pbg - 1.0f)) <
                         (float)dn->color_pct) {
                         LOGD(MOD, "colour back to the scene before the look");
@@ -1653,7 +1658,7 @@ static void *dn_thread(void *arg)
                     }
                     /* a jump in the making decides (it forgets the bar); a
                      * darker scene is no new light */
-                    cj = chold && now - chold >= SD_JUMP_HOLD_MS && now >= c_next &&
+                    cj = chold && now - chold >= jhold && now >= c_next &&
                          !locked && !hold && !rise;
                 } else chold = 0;
             }

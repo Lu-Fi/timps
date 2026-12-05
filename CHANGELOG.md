@@ -6,7 +6,22 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `daynight.jump_hold_s` (default 20, 2..600, live): how long a lit-level
+  jump, a near-bar creep or a colour move must hold before the night look.
+  Was fixed at 20 s. Shorter gives colour sooner after a light switch at the
+  price of more looks and checks for short lights; longer the opposite.
+
 ### Fixed
+
+- A jump look no longer starts while the raw exposure reading is already
+  back over the line: the smoothed level trails a light that went off by
+  a few seconds, so a light only slightly longer than the hold passed it and
+  the look found the scene dark again. T31 (OpenIMP) in a garage, one night:
+  4 of 11 jump looks started with the lamp already off. Replay family
+  `short_lamp` (22 s lamp, 5 times): 6 looks and a failed check (2 clicks)
+  before, 2-3 looks and no check after. With `jump_hold_s`: T31 OpenIMP binary +232 B code.
 
 - Audio input stayed off until a restart when `/dev/dsp` was not there yet at
   start, e.g. a fast boot that loads the audio module next to timps (codec

@@ -369,6 +369,8 @@ typedef struct {
      * look reads bright enough. irprobe_cmd runs "<cmd> on|off|idle|state"
      * via vfork+execlp, never a shell; empty = no looks, checks only. */
     int      jump_pct;
+    /* how long that fall (or a colour move) must hold before the look */
+    int      jump_hold_s;
     /* ... or when the lit picture's colour (AWB statistics) moves this
      * many percent from the last look for 20 s, at most every 5 min; 0 off */
     int      color_pct;

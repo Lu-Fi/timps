@@ -4676,6 +4676,112 @@
     "max_switches": 4,
     "max_on_s": 120
    }
+  },
+  {
+   "name": "short_lamp",
+   "title": "a 22 s lamp every 10 min in a dark room (garage T31, 2026-12-05): the smoother trails the lamp going off, so its hold ran past 20 s and the look found the room dark; the raw reading ends it",
+   "duration_s": 3600,
+   "initial_mode": "night",
+   "config": {
+    "daynight.color_pct": 0
+   },
+   "timelines": {
+    "pan": [
+     [
+      0,
+      "dark"
+     ],
+     [
+      600,
+      "dark"
+     ],
+     [
+      601,
+      "lamp_bright"
+     ],
+     [
+      622,
+      "lamp_bright"
+     ],
+     [
+      623,
+      "dark"
+     ],
+     [
+      1200,
+      "dark"
+     ],
+     [
+      1201,
+      "lamp_bright"
+     ],
+     [
+      1222,
+      "lamp_bright"
+     ],
+     [
+      1223,
+      "dark"
+     ],
+     [
+      1800,
+      "dark"
+     ],
+     [
+      1801,
+      "lamp_bright"
+     ],
+     [
+      1822,
+      "lamp_bright"
+     ],
+     [
+      1823,
+      "dark"
+     ],
+     [
+      2400,
+      "dark"
+     ],
+     [
+      2401,
+      "lamp_bright"
+     ],
+     [
+      2422,
+      "lamp_bright"
+     ],
+     [
+      2423,
+      "dark"
+     ],
+     [
+      3000,
+      "dark"
+     ],
+     [
+      3001,
+      "lamp_bright"
+     ],
+     [
+      3022,
+      "lamp_bright"
+     ],
+     [
+      3023,
+      "dark"
+     ],
+     [
+      3600,
+      "dark"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 150,
+    "max_switches": 2,
+    "max_ir_probes": 3
+   }
   }
  ]
 }

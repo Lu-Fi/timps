@@ -1534,7 +1534,7 @@ int control_daynight_json(char *buf, size_t cap, int enabled, int mode,
          * (they are the same config field via the alias). */
         "\"day_gain\":%g,\"night_gain\":%g,"
         "\"total_gain_day_threshold\":%g,\"total_gain_night_threshold\":%g,"
-        "\"day_confirm_s\":%d,\"jump_pct\":%d,"
+        "\"day_confirm_s\":%d,\"jump_pct\":%d,\"jump_hold_s\":%d,"
         "\"color_pct\":%d,\"color_trigger\":\"%s\",\"color_dev_pct\":%.1f,"
         "\"heartbeat_s\":%d,\"heartbeat_max_s\":%d,"
         "\"dn_mode\":\"%s\","
@@ -1552,7 +1552,7 @@ int control_daynight_json(char *buf, size_t cap, int enabled, int mode,
         isp_desync,
         (double)d->day_gain, (double)d->night_gain,
         (double)d->day_gain, (double)d->night_gain,
-        d->day_confirm_s, d->jump_pct,
+        d->day_confirm_s, d->jump_pct, d->jump_hold_s,
         d->color_pct, cstate, (double)cdev,
         d->heartbeat_s, d->heartbeat_max_s,
         dnmode,
