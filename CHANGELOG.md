@@ -6,6 +6,14 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Audio after a fast boot: the vendor OSS driver creates `/dev/dsp` before it
+  registers the device, so `IMP_AI_Enable` could still fail right after the
+  node appeared and audio stayed off (2 of 24 cold starts on a T30). timps
+  now retries for 1 s more after the node appears. No change when `/dev/dsp`
+  is there from the start.
+
 ## [1.13.4] - 2026-12-05
 
 ### Added

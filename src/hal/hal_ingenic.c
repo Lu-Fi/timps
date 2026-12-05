@@ -4887,11 +4887,12 @@ static void *audio_thread(void *arg)
      * audio track that silently never carries a single frame, with no error
      * anywhere in the log to explain why. */
     /* a fast boot loads the audio module next to timps: /dev/dsp appears only
-     * after its codec init (~0.7 s). Retried only while the node is missing,
-     * so a real Enable failure is not repeated. */
-    int en, tries = 0;
-    while ((en = IMP_AI_Enable(dev)) != 0 && g_arun && tries < 80 &&
-           access("/dev/dsp", F_OK) != 0) {
+     * after its codec init (~0.7 s), and the OSS driver creates the node
+     * before it registers the device, so Enable can still fail just after
+     * it appears: 1 s more then. Present from the start = no retry. */
+    int en, tries = 0, grace = 0;
+    while ((en = IMP_AI_Enable(dev)) != 0 && g_arun && tries < 80) {
+        if (access("/dev/dsp", F_OK) == 0 && (!tries || ++grace > 10)) break;
         if (!tries++) LOGW(MOD,"IMP_AI_Enable failed, /dev/dsp not there yet - retrying up to 8 s");
         usleep(100000);
     }
