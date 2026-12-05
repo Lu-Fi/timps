@@ -49,6 +49,12 @@
 #include <time.h>
 #include <math.h>
 #include <errno.h>      /* ETIMEDOUT (act_wait predicate loop) */
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#if defined(PLATFORM_T32) || defined(PLATFORM_T33)
+extern int IMP_OSD_SetPoolSize_ISP(int size) __attribute__((weak));
+#define ISP_OSD_POOL (512 * 1024)
+#endif
 
 #define MOD "HAL_ING"
 
@@ -2666,6 +2672,21 @@ static int isp_init(void)
     if (IMP_OSD_SetPoolSize(g_hcfg->osd_pool_size * 1024) < 0)
         LOGW(MOD,"IMP_OSD_SetPoolSize(%d KB) failed - OSD overlays may not "
                  "composite", g_hcfg->osd_pool_size);
+#if defined(PLATFORM_T32) || defined(PLATFORM_T33)
+    /* direct mode: stream 0 overlays go to the ISP OSD (imp_osd.c), whose
+     * picture pool defaults to 1 byte and is sized at System_Init, as in the
+     * vendor samples (openimp#1227). Only then: it is rmem. */
+    {
+        int fd = open("/dev/misc-ivdc", O_RDWR), d = 0;
+        if (fd >= 0){
+            if (ioctl(fd, 0xc0045471, &d) != 0) d = 0;   /* GET_DIRECT */
+            close(fd);
+        }
+        if (d > 0 && (!IMP_OSD_SetPoolSize_ISP ||
+                      IMP_OSD_SetPoolSize_ISP(ISP_OSD_POOL) < 0))
+            LOGW(MOD,"IMP_OSD_SetPoolSize_ISP failed - no overlays on stream 0 in direct mode");
+    }
+#endif
     ret = IMP_ISP_Open();
     if (ret<0){ LOGE(MOD,"IMP_ISP_Open failed"); return -1; }
 

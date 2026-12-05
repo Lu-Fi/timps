@@ -12,6 +12,12 @@ semantic versioning.
   2.x libimp (vendor and OpenIMP) `gAlphaEn=1` means global alpha only, so
   the pixel alpha was ignored. timps now uses the pixel alpha there and
   folds `transparency` into the pixels (Lu-Fi/openimp#1224).
+- T32/T33 in direct mode (`direct_mode=1`): stream 0 had no overlays and no
+  privacy masks. They now go to the ISP OSD and the ISP mask blocks, as on
+  T23 since v1.13.1. In direct mode timps reserves a 512 KiB ISP OSD
+  picture pool (rmem) before `IMP_System_Init`; its default is 1 byte. The log line now reads `stream 0: direct mode, overlays
+  and privacy masks drawn by the ISP OSD` (was `stream 0: T23 direct mode,
+  ...`) (Lu-Fi/openimp#1227).
 - Audio after a fast boot: the vendor OSS driver creates `/dev/dsp` before it
   registers the device, so `IMP_AI_Enable` could still fail right after the
   node appeared and audio stayed off (2 of 24 cold starts on a T30). timps

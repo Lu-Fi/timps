@@ -21,8 +21,9 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <unistd.h>
-#if defined(PLATFORM_T23)
+#if defined(PLATFORM_T23) || defined(PLATFORM_T32) || defined(PLATFORM_T33)
 #include <imp/imp_isp.h>
+#include <imp/imp_framesource.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #define OSD_ISP 1
@@ -88,7 +89,7 @@ typedef struct {
     int         width, height;
     osd_region  r[MS_MAX_OSD];
     int         pr_rgn[MS_MAX_PRIVACY]; /* privacy cover region handles, -1 unused */
-    int         isp;         /* drawn by the ISP OSD (T23 direct mode), not IMP_OSD */
+    int         isp;         /* drawn by the ISP OSD (direct mode), not IMP_OSD */
 } osd_stream;
 
 static osd_stream       g_os[MS_MAX_VSTREAM];
@@ -321,12 +322,23 @@ static void osd_text_failed(osd_region *rg, const char *txt, int64_t until)
 }
 
 #ifdef OSD_ISP
-/* T23 direct mode: the main stream goes ISP -> IVDC -> encoder and its
- * frames never sit in memory, so the IPU/CPU OSD cannot draw on them. The
+/* Direct mode (T23/T32/T33): the main stream goes ISP -> IVDC -> encoder and
+ * its frames never sit in memory, so the IPU/CPU OSD cannot draw on them. The
  * vendor draws there with the ISP OSD (SDK sample-OSD-Treble.c), and so
- * does timps (Lu-Fi/openimp#808). The vendor ko has no sysfs parameter;
- * libimp asks the IVDC device. */
-static int t23_direct_mode(void)
+ * does timps (Lu-Fi/openimp#808, #1227). The T23 vendor ko has no sysfs
+ * parameter; libimp asks the IVDC device. */
+#if defined(PLATFORM_T32) || defined(PLATFORM_T33)
+extern int IMP_FrameSource_GetDirectMode(int *direct_mode) __attribute__((weak));
+static int isp_direct_mode(void)
+{
+    int v = 0;
+    if (!IMP_FrameSource_GetDirectMode || IMP_FrameSource_GetDirectMode(&v) != 0) return 0;
+    return v > 0;
+}
+#define isp_mask(m) IMP_ISP_Tuning_SetMaskBlock(IMPVI_MAIN, (m))
+#else
+#define isp_mask(m) IMP_ISP_Tuning_SetMaskBlock(m)
+static int isp_direct_mode(void)
 {
     int v = -1;
     FILE *f = fopen("/sys/module/tx_isp_t23/parameters/direct_mode", "r");
@@ -341,11 +353,17 @@ static int t23_direct_mode(void)
     }
     return v > 0;
 }
+#endif
 
 /* Measured on the QC3 (openimp#808): an ISP hflip mirrors the ISP OSD
- * picture and its position, vflip leaves it alone, masks keep their place. */
+ * picture and its position, vflip leaves it alone, masks keep their place.
+ * T32/T33 do not mirror it (openimp#1227). */
 static void isp_hflip(const osd_stream *s, uint8_t *b, int w, int h, int *x)
 {
+#if defined(PLATFORM_T32) || defined(PLATFORM_T33)
+    (void)s; (void)b; (void)w; (void)h; (void)x;
+    return;
+#endif
     config_str_lock();
     int hf = g_hcfg->image.hflip;
     config_str_unlock();
@@ -378,8 +396,12 @@ static void isp_pic(osd_stream *s, osd_region *rg, uint8_t *b, int w, int h,
     isp_hflip(s, b, w, h, &x);
     IMPIspOsdAttrAsm a; memset(&a, 0, sizeof a);
     a.type = ISP_OSD_REG_PIC;
+#if defined(PLATFORM_T32) || defined(PLATFORM_T33)
+    a.stsinglepicAttr.chnOSDAttr.osd_group = rg->rgn >= 4;   /* pinum 0-3 / 4-7 */
+#else
     a.stsinglepicAttr.chx = 0;
     a.stsinglepicAttr.sensornum = 0;
+#endif
     a.stsinglepicAttr.chnOSDAttr.osd_type = IMP_ISP_PIC_ARGB_8888;
     a.stsinglepicAttr.chnOSDAttr.osd_argb_type = IMP_ISP_ARGB_TYPE_BGRA;
     a.stsinglepicAttr.chnOSDAttr.osd_pixel_alpha_disable = IMPISP_TUNING_OPS_MODE_DISABLE;
@@ -596,7 +618,7 @@ static void setup_cover(osd_stream *s, int n)
         m.mask_value.argb.r_value = (uint8_t)(p->color >> 16);
         m.mask_value.argb.g_value = (uint8_t)(p->color >> 8);
         m.mask_value.argb.b_value = (uint8_t)p->color;
-        if (IMP_ISP_Tuning_SetMaskBlock(&m) != 0)
+        if (isp_mask(&m) != 0)
             LOGW(MOD, "ISP mask %d on stream 0 not applied", n);
         return;
     }
@@ -658,9 +680,9 @@ int imp_osd_setup(const ms_config *cfg, int stream_idx, int width, int height)
 
     s->isp = 0;
 #ifdef OSD_ISP
-    if (stream_idx == 0 && !osd_rotated(s) && t23_direct_mode()){
+    if (stream_idx == 0 && !osd_rotated(s) && isp_direct_mode()){
         s->isp = 1;
-        LOGI(MOD,"stream 0: T23 direct mode, overlays and privacy masks drawn by the ISP OSD");
+        LOGI(MOD,"stream 0: direct mode, overlays and privacy masks drawn by the ISP OSD");
         __atomic_store_n(&g_isp_armed, 1, __ATOMIC_RELAXED);
         __atomic_store_n(&g_isp_arm_us, ms_now_us(), __ATOMIC_RELAXED);
     }
@@ -1043,7 +1065,7 @@ void imp_osd_stop(void)
             if (s->isp){
                 IMPISPMaskBlockAttr m; memset(&m, 0, sizeof m);
                 m.chx = 0; m.pinum = (uint8_t)n;
-                IMP_ISP_Tuning_SetMaskBlock(&m);
+                isp_mask(&m);
                 s->pr_rgn[n]=-1;
                 continue;
             }
