@@ -6,6 +6,8 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.13.4] - 2026-12-05
+
 ### Added
 
 - `daynight.jump_hold_s` (default 20, 2..600, live): how long a lit-level
@@ -7482,7 +7484,8 @@ camera before fleet rollout.
   TrueType OSD, motion detection, RTSP-Digest / HTTP-Basic auth. Ingenic
   headers via the `ingenic-headers` submodule.
 
-[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.3...HEAD
+[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.4...HEAD
+[1.13.4]: https://github.com/Lu-Fi/timps/compare/v1.13.3...v1.13.4
 [1.13.3]: https://github.com/Lu-Fi/timps/compare/v1.13.2...v1.13.3
 [1.13.2]: https://github.com/Lu-Fi/timps/compare/v1.13.1...v1.13.2
 [1.13.1]: https://github.com/Lu-Fi/timps/compare/v1.13.0...v1.13.1

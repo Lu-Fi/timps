@@ -580,7 +580,7 @@ right where the boot verdict is read — and pushes the stale value over the
 optics the probe just commanded. That is the incident a living room already
 paid for: the switch to day was overwritten twice, eight seconds apart, and
 the room stayed in night mode through daylight. The boot *decision's* own
-switch arms its own re-assert normally. (Since the release after v1.13.3 the
+switch arms its own re-assert normally. (Since v1.13.4 the
 re-assert no longer re-drives anything; it only warns when `running_mode` did
 not follow.)
 

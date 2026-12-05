@@ -609,7 +609,7 @@ timps starts the framesource/encoder **when a client attaches** and stops it
   `framesource 0 disabled (idle)` with no client is the ISP latch kick after a
   `running_mode` or flip change (day/night switch, re-assert, probe); **since
   v1.10.0** the disable comes after the 2 s debounce, before it came
-  500 ms after the enable. **Since the next release** T20/T21/T31 kick only
+  500 ms after the enable. **Since v1.13.4** T20/T21/T31 kick only
   for a flip change, not for `running_mode`.
 - **Open-stack T23/T40/T41 (since v1.10.0), every SoC since v1.12.0:**
   `general.fs_keepalive` defaults to on there, so each stream logs `framesource N enabled` once at
@@ -2661,7 +2661,7 @@ mbedTLS.
 
 ### 11.7 Upgrade targets — "upgrade to ≥ vX"
 
-Latest release in `CHANGELOG.md` is **1.13.3 (2026-12-05)**. The table
+Latest release in `CHANGELOG.md` is **1.13.4 (2026-12-05)**. The table
 below stops at 1.9.28; for a fix after that, the "since vX" mark in this
 file or the `CHANGELOG.md` heading the entry sits under is the upgrade target,
 and "since the next release" means not released yet. Two caveats before
