@@ -74,9 +74,10 @@ static int dn_mag_min(int mag, int other)
 #define DN_BOOT_DARK    4.0f
 /* believe a switch once the ISP shows it, after the board hook chain */
 /* the board hook chain (switch_cmd -> color -> POST /control) is fire-and-
- * forget and some ISPs take the mode late or fall back: re-drive it twice */
+ * forget: check once that it set running_mode. Re-driving it fixed nothing
+ * (cam-10, T23 2026-08); the ISP readback verify below does (2026-12-05) */
 #define DN_REASSERT_MS    8000
-#define DN_REASSERT_COUNT 2
+#define DN_REASSERT_COUNT 1
 #define DN_CYCLE_HOLD_MS  5000   /* the other mode of a readback cycle, held */
 #define DN_DESYNC_MS      10000  /* a standing ISP desync this long is re-switched */
 #define DN_DESYNC_OK_MS   60000  /* ... and the wait back to that once the ISP agreed this long */
@@ -1478,11 +1479,6 @@ static void *dn_thread(void *arg)
             if ((cur == DN_NIGHT) != (rm != 0))
                 LOGW(MOD, "running_mode=%d never followed the switch to %s",
                      rm ? 1 : 0, cur == DN_NIGHT ? "night" : "day");
-            else {
-                hub_control("image.running_mode", rm ? "1" : "0");
-                LOGD(MOD, "re-asserting running_mode=%d after switch (%d left)",
-                     rm ? 1 : 0, reassert_left - 1);
-            }
             reassert_at = --reassert_left > 0 ? now + DN_REASSERT_MS : 0;
         }
 

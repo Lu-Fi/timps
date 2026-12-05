@@ -471,8 +471,7 @@ disables `S97daynightd` when `USE_DAYNIGHT` is on).
   WebUI as the card "IR light when idle" on the Day/Night page. If
   `timpsd` dies while the LED is dark (SIGKILL, OOM, crash), nothing restarts it;
   but the hook's `idle` (firmware from `3af7d99e4`) turns the LED back on by itself after
-  at most ~15 min – every re-assert (8 s, 16 s, then every
-  10 min) extends this deadline, and if the board has meanwhile gone to day, it stays
+  at most ~15 min – the re-assert every 10 min extends this deadline, and if the board has meanwhile gone to day, it stays
   off. Choose `ir_idle_linger_s` longer than `timelapse.interval_s`, otherwise
   every capture turns the LED on once.
   *Availability:* all SoCs, vendor libimp and OpenIMP; build option `USE_DAYNIGHT`

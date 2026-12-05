@@ -21,8 +21,8 @@ semantic versioning.
   the look found the scene dark again. T31 (OpenIMP) in a garage, one night:
   4 of 11 jump looks started with the lamp already off. Replay family
   `short_lamp` (22 s lamp, 5 times): 6 looks and a failed check (2 clicks)
-  before, 2-3 looks and no check after. With `jump_hold_s`: T31 OpenIMP binary +232 B code.
-
+  before, 2-3 looks and no check after. With `jump_hold_s`: T31 OpenIMP
+  binary +232 B code.
 - Audio input stayed off until a restart when `/dev/dsp` was not there yet at
   start, e.g. a fast boot that loads the audio module next to timps (codec
   init ~0.7 s). The AI enable is now retried every 100 ms for up to 8 s while
@@ -34,8 +34,22 @@ semantic versioning.
 
 ### Changed
 
-- T20/T30: the flip at the chn0 enable and after a `running_mode` switch is
-  set with one `IMP_ISP_Tuning_SetISPHVflip` call (one Temper guard and one
+- T20, T21, T31: `image.hflip`/`image.vflip` and `image.running_mode` are set
+  once per pipeline start, no longer again at every chn0 idle->active edge,
+  and a `running_mode` change no longer re-sets the flip or kicks chn0 for
+  500 ms (raptor and prudynt also set the flip once). Measured 2026-12-05 on a
+  T20, a T21 and a T31 (OpenIMP, `general.fs_keepalive = 0`): the flip held
+  over 10 chn0 edges and 4 mode switches each, a mode Set latched within 2 s
+  with chn0 idle, and a `running_mode` POST returns in 0.02-0.06 s instead
+  of 0.55-1.06 s. T23 keeps the edge re-apply (openimp#1180) and the kick but
+  no longer re-sets the flip after a mode change; T10, T30, C100, T40 and T41
+  are unchanged (not measured). T31 OpenIMP binary -208 B code.
+- Day/night no longer re-drives `image.running_mode` 8 s and 16 s after a
+  switch; it only warns once when the mode did not follow. The re-drive fixed
+  none of the documented incidents; the ISP readback verify and its one
+  cycle do.
+- T20/T30: the flip at the chn0 enable (T30: also after a `running_mode`
+  switch) is set with one `IMP_ISP_Tuning_SetISPHVflip` call (one Temper guard and one
   120 ms wait in the SDK instead of two), with the single calls as fallback
   when the libimp lacks it. T20 (OpenIMP), `hflip = 1` + `vflip = 1`, start
   to first `/snapshot.jpg`: 1.16-1.23 s -> 1.03-1.05 s, flip correct in 3 of

@@ -498,6 +498,14 @@ static void isp_apply_flips(void)
     isp_apply_image("hflip");
     isp_apply_image("vflip");
 }
+/* T20/T21/T31: flip and running_mode survived chn0 idle->active edges and
+ * mode switches without being set again (2026-12-05, 10 edges, 4 switches
+ * per SoC), and a running_mode Set latched with chn0 idle. They are set once
+ * per start there, like raptor and prudynt do. Other SoCs untested. */
+#if defined(PLATFORM_T20) || defined(PLATFORM_T21) || defined(PLATFORM_T31)
+#define ISP_LATCH_HOLDS 1
+#endif
+static int g_isp_started;
 /* Re-latch the chn0 state a real EnableChn is suspected to wipe;
  * shared by fs_use()'s enable edge and fs_recycle(). */
 static void fs_edge_relatch(int chn)
@@ -525,11 +533,16 @@ static void fs_edge_relatch(int chn)
      * then the 0/0/day defaults are harmless). isp_apply_image() no-ops on SoCs
      * where these keys are unwired. */
     if (chn == 0 && g_hcfg) {
-        pthread_mutex_lock(&g_isp_lock);
-        isp_apply_flips();
-        isp_apply_image("running_mode");
-        pthread_mutex_unlock(&g_isp_lock);
-        gcap_arm();
+#ifdef ISP_LATCH_HOLDS
+        if (!g_isp_started)
+#endif
+        {
+            pthread_mutex_lock(&g_isp_lock);
+            isp_apply_flips();
+            isp_apply_image("running_mode");
+            pthread_mutex_unlock(&g_isp_lock);
+            gcap_arm();
+        }
         /* image.ae_it_max_us is reset by this same edge but must NOT be written
          * here: the enable edge is before any frame has been delivered, and the
          * SDK measurably ignores a cap written into a pipeline that is not
@@ -5706,7 +5719,9 @@ static int ing_control(const char *key, const char *val)
          * idempotent no-op when nothing actually reset, and closes that
          * window regardless of which mechanism is the real cause. */
         if (ok && !strcmp(k,"running_mode")){
+#if !defined(ISP_LATCH_HOLDS) && !defined(PLATFORM_T23)
             isp_apply_flips();
+#endif
             /* defaults are left to the bin */
             gcap_apply();
             gcap_arm();
@@ -5734,7 +5749,11 @@ static int ing_control(const char *key, const char *val)
          * idle, fine for /control connection threads and the daynight thread). Kept INLINE
          * (not deferred to commit) because daynight.c calls hub_control(
          * "image.running_mode") directly, without a hub_control_commit(). */
-        if (ok && !strcmp(k,"running_mode")) fs_kick_chn0(1);
+        if (ok && !strcmp(k,"running_mode")) {
+#ifndef ISP_LATCH_HOLDS
+            fs_kick_chn0(1);
+#endif
+        }
         /* hflip/vflip are the same latch class (fs_kick_chn0): a boot-time or
          * chn0-idle apply otherwise never takes effect. Coalesce to a single
          * kick in ing_control_commit() so a POST carrying both hflip and vflip
@@ -6062,6 +6081,7 @@ static int ing_init(const ms_config *cfg)
 static int ing_start(const ms_config *cfg)
 {
     g_nv=0; g_nj=0;
+    g_isp_started = 0;
 #if FCROP_TIER != CAP_TIER_UNSUPPORTED
     g_fcrop_booted = 0;   /* a start retry: no kick before fcrop_boot */
 #endif
@@ -6281,6 +6301,7 @@ static int ing_start(const ms_config *cfg)
     fcrop_boot();   /* every channel exists: the SDK checks one can show the window */
 #endif
     fs_kick_chn0(0);
+    g_isp_started = 1;
     /* image.ae_it_max_us is a harder case than the kick above can serve: it
      * needs the write to land while frames are being DELIVERED, and at the end
      * of bring-up nothing is consuming yet. Arm the frame-path supervisor

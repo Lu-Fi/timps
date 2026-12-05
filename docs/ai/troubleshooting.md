@@ -609,7 +609,8 @@ timps starts the framesource/encoder **when a client attaches** and stops it
   `framesource 0 disabled (idle)` with no client is the ISP latch kick after a
   `running_mode` or flip change (day/night switch, re-assert, probe); **since
   v1.10.0** the disable comes after the 2 s debounce, before it came
-  500 ms after the enable.
+  500 ms after the enable. **Since the next release** T20/T21/T31 kick only
+  for a flip change, not for `running_mode`.
 - **Open-stack T23/T40/T41 (since v1.10.0), every SoC since v1.12.0:**
   `general.fs_keepalive` defaults to on there, so each stream logs `framesource N enabled` once at
   start and `framesource N disabled (idle)` **never** while the daemon runs;
@@ -1330,8 +1331,7 @@ open its own preview counts as a viewer, so it reads "IR on · watched".
 **LED off and no streamer running** (e.g. after `S95timps stop` had to
 SIGKILL a wedged daemon, an OOM kill or a crash while idle-dark): nothing in
 the firmware restarts `timpsd`. Since `timps-irprobe` `3af7d99e4` the hook's
-`idle` arms a 900 s watchdog that every re-assert renews (8 s, 16 s, then
-every 600 s), so the LED comes back on at most ~15 min after the last
+`idle` arms a 900 s watchdog that the re-assert every 600 s renews, so the LED comes back on at most ~15 min after the last
 re-assert - unless the board has switched to day since
 (`/run/thingino/daynight_mode`). An older hook leaves it off. Either way,
 `/etc/init.d/S95timps start` brings the streamer back and its boot check

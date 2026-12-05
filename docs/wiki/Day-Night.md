@@ -580,7 +580,9 @@ right where the boot verdict is read — and pushes the stale value over the
 optics the probe just commanded. That is the incident a living room already
 paid for: the switch to day was overwritten twice, eight seconds apart, and
 the room stayed in night mode through daylight. The boot *decision's* own
-switch arms its own re-assert normally.
+switch arms its own re-assert normally. (Since the release after v1.13.3 the
+re-assert no longer re-drives anything; it only warns when `running_mode` did
+not follow.)
 
 What the boot probe *does* do like any other probe is keep its pre-probe
 level as the night-reference candidate, and charge `probe_min_gap_s`. Both
@@ -706,9 +708,11 @@ correctly identified as the part that was working:
 * **Confirmation windows** — `day_confirm_s` for path A, `probe_confirm_s`
   for path C. Also keeps the `SetISPRunningMode` call from landing mid AE
   ramp, which is the stuck-mode class the latch section below covers.
-* **Post-switch re-assert** — `DN_REASSERT_MS`/`DN_REASSERT_COUNT`, plus a
-  warning when `running_mode` never follows a switch (a lost POST from the
-  fire-and-forget board hook chain, or a manual override).
+* **Post-switch check** — `DN_REASSERT_MS`: a warning when `running_mode`
+  never follows a switch (a lost POST from the fire-and-forget board hook
+  chain, or a manual override). Until v1.13.3 it also re-drove the mode twice
+  (8 s, 16 s); that fixed nothing in the documented incidents and was dropped,
+  the ISP readback verify does the real work.
 
 ## Regression corpus
 
@@ -899,8 +903,8 @@ indoor cameras the tell does not matter.
    unwatched boot whose silent probe proves night goes dark straight away.
 2. **Measuring while dark.** The IR-cut is still open and the LED off, so the
    AE now reads the ambient light without the LED ("noir"). timps keeps that
-   reading; the LED is re-asserted off after 8 s, 16 s and then every 10 min
-   in case the board script lit it. Each re-assert also renews the hook's
+   reading; the LED is re-asserted off every 10 min in case the board script
+   lit it. Each re-assert also renews the hook's
    15 min failsafe (step 7).
 3. **Freshness check.** If the exposure has not moved at all in the 8 s after
    the LED went off, the AE is not running without a consumer on this

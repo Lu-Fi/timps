@@ -436,7 +436,10 @@ Prose and pitfalls
   chn0 runs 500 ms and then stays on for the 2 s idle debounce; a running chn0
   is only held on, no wait — **since v1.10.0**), and
   re-asserts `hflip`/`vflip` afterwards (a mode switch can reset them on some
-  driver combinations).
+  driver combinations). **Since the next release** T20, T21 and T31 do neither
+  (a Set latched there with chn0 idle and the flip held, measured 2026-12-05;
+  a POST returns in ~0.05 s instead of 0.55-1.06 s), and T23 no longer
+  re-asserts the flip after a mode change.
 * **Do not force `running_mode` when the scene is genuinely dark.** Setting it
   as an ISP-only override desynchronises the ISP from the board's own IR-cut and
   illuminator state and produces a purple/IR-tinted image. Use the day/night
