@@ -481,6 +481,23 @@ static void gcap_arm(void)
 {
     if (gcap_custom()) __atomic_store_n(&g_gcap_due, GCAP_FRAMES, __ATOMIC_RELAXED);
 }
+#if !defined(NO_TUNINGS) && (defined(PLATFORM_T20) || defined(PLATFORM_T30))
+extern int ms_isp_hvflip(IMPISPTuningOpsMode, IMPISPTuningOpsMode)
+    __asm__("IMP_ISP_Tuning_SetISPHVflip") __attribute__((weak));
+#endif
+/* under g_isp_lock. T20/T30: both flips in one call, one Temper guard and
+ * one 120 ms wait in the SDK instead of two */
+static void isp_apply_flips(void)
+{
+#if !defined(NO_TUNINGS) && (defined(PLATFORM_T20) || defined(PLATFORM_T30))
+    if (ms_isp_hvflip && g_hcfg &&
+        ms_isp_hvflip(g_hcfg->image.hflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE,
+                      g_hcfg->image.vflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE) == 0)
+        return;
+#endif
+    isp_apply_image("hflip");
+    isp_apply_image("vflip");
+}
 /* Re-latch the chn0 state a real EnableChn is suspected to wipe;
  * shared by fs_use()'s enable edge and fs_recycle(). */
 static void fs_edge_relatch(int chn)
@@ -509,8 +526,7 @@ static void fs_edge_relatch(int chn)
      * where these keys are unwired. */
     if (chn == 0 && g_hcfg) {
         pthread_mutex_lock(&g_isp_lock);
-        isp_apply_image("hflip");
-        isp_apply_image("vflip");
+        isp_apply_flips();
         isp_apply_image("running_mode");
         pthread_mutex_unlock(&g_isp_lock);
         gcap_arm();
@@ -4857,11 +4873,21 @@ static void *audio_thread(void *arg)
      * hub_set_audio_params() regardless - RTSP then advertises a live-looking
      * audio track that silently never carries a single frame, with no error
      * anywhere in the log to explain why. */
-    if (IMP_AI_Enable(dev)!=0){
+    /* a fast boot loads the audio module next to timps: /dev/dsp appears only
+     * after its codec init (~0.7 s). Retried only while the node is missing,
+     * so a real Enable failure is not repeated. */
+    int en, tries = 0;
+    while ((en = IMP_AI_Enable(dev)) != 0 && g_arun && tries < 80 &&
+           access("/dev/dsp", F_OK) != 0) {
+        if (!tries++) LOGW(MOD,"IMP_AI_Enable failed, /dev/dsp not there yet - retrying up to 8 s");
+        usleep(100000);
+    }
+    if (en != 0){
         LOGE(MOD,"IMP_AI_Enable failed");
         hub_clear_audio_params();
         return NULL;
     }
+    if (tries) LOGI(MOD,"audio device ready after %d ms", tries * 100);
     /* REQUIRED on T-series: without a channel frame depth the AI delivers no
      * frames (PollingFrame then returns empty -> silent audio) */
     IMPAudioIChnParam chnp; memset(&chnp,0,sizeof chnp);
@@ -5680,8 +5706,7 @@ static int ing_control(const char *key, const char *val)
          * idempotent no-op when nothing actually reset, and closes that
          * window regardless of which mechanism is the real cause. */
         if (ok && !strcmp(k,"running_mode")){
-            isp_apply_image("hflip");
-            isp_apply_image("vflip");
+            isp_apply_flips();
             /* defaults are left to the bin */
             gcap_apply();
             gcap_arm();

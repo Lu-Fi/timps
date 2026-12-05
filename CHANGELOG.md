@@ -6,6 +6,27 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Audio input stayed off until a restart when `/dev/dsp` was not there yet at
+  start, e.g. a fast boot that loads the audio module next to timps (codec
+  init ~0.7 s). The AI enable is now retried every 100 ms for up to 8 s while
+  the device node is missing; a failure with the node present gives up at
+  once as before. T20 (OpenIMP), `/dev/dsp` hidden for 2 s after start: no
+  audio track in 1 of 1 starts before, audio after 1.4 s in 2 of 2 after.
+  T30 (OpenIMP, fast boot): audio ready 1.7 s after the first try. T31
+  vendor binary +288 B code.
+
+### Changed
+
+- T20/T30: the flip at the chn0 enable and after a `running_mode` switch is
+  set with one `IMP_ISP_Tuning_SetISPHVflip` call (one Temper guard and one
+  120 ms wait in the SDK instead of two), with the single calls as fallback
+  when the libimp lacks it. T20 (OpenIMP), `hflip = 1` + `vflip = 1`, start
+  to first `/snapshot.jpg`: 1.16-1.23 s -> 1.03-1.05 s, flip correct in 3 of
+  3 starts. T30 (OpenIMP, fast boot): chn0 enable to the chn1 start 241 ->
+  121 ms. T20 OpenIMP binary +418 B code (with the audio retry).
+
 ## [1.13.3] - 2026-12-05
 
 ### Fixed
