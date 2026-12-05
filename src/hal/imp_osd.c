@@ -30,6 +30,33 @@
 
 #define MOD "OSD"
 
+/* vendor 2.x (T32/T33): gAlphaEn=1 means global alpha only, the pixel alpha
+ * is ignored and text gets opaque boxes (openimp#1224); gAlphaEn=0 is pixel
+ * alpha only (T32: odd fgAlhpa = x 1; T33 ignores it), so the transparency
+ * goes into the pixels */
+#if defined(PLATFORM_T32) || defined(PLATFORM_T33)
+#define OSD_PIXEL_ALPHA 1
+#endif
+
+#if defined(OSD_ISP) || defined(OSD_PIXEL_ALPHA)
+static void osd_fold_alpha(uint8_t *b, int w, int h, int alpha)
+{
+    if (alpha < 255)
+        for (size_t i = 3; i < (size_t)w * h * 4; i += 4)
+            b[i] = (uint8_t)(b[i] * alpha / 255);
+}
+#endif
+
+static void osd_grp_alpha(IMPOSDGrpRgnAttr *g, int transparency)
+{
+#ifdef OSD_PIXEL_ALPHA
+    (void)transparency;
+    g->gAlphaEn = 0; g->fgAlhpa = 255;
+#else
+    g->gAlphaEn = 1; g->fgAlhpa = (uint8_t)transparency;
+#endif
+}
+
 /* M9: depth of the retired-buffer ring. One retained buffer was not always
  * enough: under load SetRgnAttr can swap in a new picture while the hardware
  * is still compositing a frame that references the buffer retired TWO updates
@@ -347,9 +374,7 @@ static int isp_create_rgn(void)
 static void isp_pic(osd_stream *s, osd_region *rg, uint8_t *b, int w, int h,
                     int x, int y, int alpha)
 {
-    if (alpha < 255)
-        for (size_t i = 3; i < (size_t)w * h * 4; i += 4)
-            b[i] = (uint8_t)(b[i] * alpha / 255);
+    osd_fold_alpha(b, w, h, alpha);
     isp_hflip(s, b, w, h, &x);
     IMPIspOsdAttrAsm a; memset(&a, 0, sizeof a);
     a.type = ISP_OSD_REG_PIC;
@@ -477,6 +502,9 @@ static void refresh_text(osd_stream *s, osd_region *rg)
     a.type=OSD_REG_PIC;
     a.rect.p0.x=x; a.rect.p0.y=y; a.rect.p1.x=x+w-1; a.rect.p1.y=y+h-1;
     a.fmt=PIX_FMT_BGRA;
+#ifdef OSD_PIXEL_ALPHA
+    osd_fold_alpha(bgra, w, h, it.transparency);
+#endif
     a.data.picData.pData=bgra;
     IMP_OSD_SetRgnAttr(rg->rgn, &a);
     strncpy(rg->last, txt, sizeof rg->last - 1); rg->last[sizeof rg->last - 1]=0;  /* L-3 */
@@ -520,6 +548,9 @@ static void setup_logo(osd_stream *s, osd_region *rg)
     a.type=OSD_REG_PIC;
     a.rect.p0.x=x; a.rect.p0.y=y; a.rect.p1.x=x+lw-1; a.rect.p1.y=y+lh-1;
     a.fmt=PIX_FMT_BGRA;
+#ifdef OSD_PIXEL_ALPHA
+    osd_fold_alpha(b, lw, lh, it.transparency);
+#endif
     a.data.picData.pData=b;
     IMP_OSD_SetRgnAttr(rg->rgn, &a);
     osd_retire(rg, b);   /* keep replaced buffers alive for in-flight frames */
@@ -667,7 +698,7 @@ int imp_osd_setup(const ms_config *cfg, int stream_idx, int width, int height)
             LOGW(MOD,"IMP_OSD_RegisterRgn(rgn%d,grp%d) failed - this overlay "
                      "will stay invisible", rg->rgn, s->grp);
         IMPOSDGrpRgnAttr g; memset(&g,0,sizeof g);
-        g.show=1; g.gAlphaEn=1; g.fgAlhpa=(uint8_t)it->transparency;
+        g.show=1; osd_grp_alpha(&g, it->transparency);
         if (IMP_OSD_SetGrpRgnAttr(rg->rgn, s->grp, &g) != 0)
             LOGW(MOD,"IMP_OSD_SetGrpRgnAttr(rgn%d,grp%d) failed - overlay may "
                      "render with wrong alpha or not at all", rg->rgn, s->grp);
@@ -869,7 +900,7 @@ void imp_osd_apply(int stream, int item)
 #endif
         {
         IMPOSDGrpRgnAttr g; memset(&g,0,sizeof g);
-        g.show=it->enabled?1:0; g.gAlphaEn=1; g.fgAlhpa=(uint8_t)it->transparency;
+        g.show=it->enabled?1:0; osd_grp_alpha(&g, it->transparency);
         IMP_OSD_SetGrpRgnAttr(rg->rgn, s->grp, &g);
         IMP_OSD_ShowRgn(rg->rgn, s->grp, it->enabled?1:0);
         }

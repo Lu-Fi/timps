@@ -8,6 +8,10 @@ semantic versioning.
 
 ### Fixed
 
+- T32/T33: OSD texts and logos no longer show opaque black boxes. In the
+  2.x libimp (vendor and OpenIMP) `gAlphaEn=1` means global alpha only, so
+  the pixel alpha was ignored. timps now uses the pixel alpha there and
+  folds `transparency` into the pixels (Lu-Fi/openimp#1224).
 - Audio after a fast boot: the vendor OSS driver creates `/dev/dsp` before it
   registers the device, so `IMP_AI_Enable` could still fail right after the
   node appeared and audio stayed off (2 of 24 cold starts on a T30). timps
