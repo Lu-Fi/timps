@@ -2661,7 +2661,7 @@ mbedTLS.
 
 ### 11.7 Upgrade targets — "upgrade to ≥ vX"
 
-Latest release in `CHANGELOG.md` is **1.13.2 (2026-12-02)**. The table
+Latest release in `CHANGELOG.md` is **1.13.3 (2026-12-05)**. The table
 below stops at 1.9.28; for a fix after that, the "since vX" mark in this
 file or the `CHANGELOG.md` heading the entry sits under is the upgrade target,
 and "since the next release" means not released yet. Two caveats before
@@ -2691,7 +2691,7 @@ quoting a released version at a user:
 | **`rc_mode=fixqp` crashed the streamer**; `min_qp`/`max_qp` had no effect on T31/C100/T40/T41; `vbr`/`smart` silently ran as CBR on classic SoCs; `codec=h265` on T10/T20 streamed H.264 **mislabelled as H.265**; `jpeg.quality` had no effect on classic SoCs | **1.8.1** |
 | **Double-instance ISP collision** → zero video + endless watchdog recovery; snapshot "no frame" on a refused rotation; recordings/SDP/`/control` advertising **swapped W/H** | **1.8.0** |
 | mpv "No video PTS!"; seconds of **A/V skew on a fresh `/stream.mp4`**; preview stayed dead after a backgrounded tab | **1.8.2** |
-| **hflip/vflip not taking effect at boot** on T23 | **1.8.3** |
+| **hflip/vflip not taking effect at boot** on T23 | **1.8.3**; with stream 1 on **1.13.3** |
 | **hflip/vflip/running_mode silently reverting hours after boot** | **1.8.4** |
 | Timeline jumps every 15–25 s (mpv, ffmpeg — RTCP SR mapping). *"mpv self-pauses" is **(unverified)**: the 1.8.5 entry documents the timeline jump only.* | **1.8.5** |
 | **IR video in broad daylight for hours**; **`videoN.gop` ran at DOUBLE the configured value on T31/C100/T40/T41**; rotated stream ran at double fps; fMP4 corrupted after a queue eviction | **1.9.0** |

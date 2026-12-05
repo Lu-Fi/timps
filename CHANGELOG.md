@@ -6,6 +6,8 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-12-05
+
 ### Fixed
 
 - T23: `image.hflip`/`image.vflip` from the config were often not applied at
@@ -7430,7 +7432,8 @@ camera before fleet rollout.
   TrueType OSD, motion detection, RTSP-Digest / HTTP-Basic auth. Ingenic
   headers via the `ingenic-headers` submodule.
 
-[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.2...HEAD
+[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.3...HEAD
+[1.13.3]: https://github.com/Lu-Fi/timps/compare/v1.13.2...v1.13.3
 [1.13.2]: https://github.com/Lu-Fi/timps/compare/v1.13.1...v1.13.2
 [1.13.1]: https://github.com/Lu-Fi/timps/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/Lu-Fi/timps/compare/v1.12.1...v1.13.0
