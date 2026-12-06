@@ -1,6 +1,6 @@
 # timps configuration keys — complete reference
 
-**Applies to timps v1.13.4 (source: `main`, 2026-12-05).**
+**Applies to timps v1.13.5 (source: `main`, 2026-12-06).**
 
 A statement marked **since vX** is new in that release — on an older camera
 the *previous* behaviour is the one to describe. Changes of v1.11.0, v1.11.1 and v1.12.0 in `CHANGELOG.md` are marked
@@ -439,7 +439,7 @@ Prose and pitfalls
   driver combinations). **Since v1.13.4** T20, T21 and T31 do neither
   (a Set latched there with chn0 idle and the flip held, measured 2026-12-05;
   a POST returns in ~0.05 s instead of 0.55-1.06 s), and T23 no longer
-  re-asserts the flip after a mode change. **Since the next release** T30
+  re-asserts the flip after a mode change. **Since v1.13.5** T30
   does neither too (measured 2026-12-06).
 * **Do not force `running_mode` when the scene is genuinely dark.** Setting it
   as an ISP-only override desynchronises the ISP from the board's own IR-cut and

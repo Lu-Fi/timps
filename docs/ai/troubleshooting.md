@@ -610,7 +610,7 @@ timps starts the framesource/encoder **when a client attaches** and stops it
   `running_mode` or flip change (day/night switch, re-assert, probe); **since
   v1.10.0** the disable comes after the 2 s debounce, before it came
   500 ms after the enable. **Since v1.13.4** T20/T21/T31 (T30 since
-  the next release) kick only for a flip change, not for `running_mode`.
+  v1.13.5) kick only for a flip change, not for `running_mode`.
 - **Open-stack T23/T40/T41 (since v1.10.0), every SoC since v1.12.0:**
   `general.fs_keepalive` defaults to on there, so each stream logs `framesource N enabled` once at
   start and `framesource N disabled (idle)` **never** while the daemon runs;
@@ -933,7 +933,7 @@ privacy regions, `MS_MAX_STR` = 64 bytes per string field.
 | `osd updater thread create failed - overlays will not update` | Static OSD only from here on. |
 | `osd item N: no region on stream M (disabled at startup) - enable persisted, applies on restart` | An OSD **item** disabled at boot has no region, so enabling it live cannot work. Restart. |
 | `privacy N: no region on stream M (OSD+privacy off at startup) - persisted, applies on restart` | **Not** the same rule — see below. |
-| `stream 0: direct mode, overlays and privacy masks drawn by the ISP OSD` | **Since v1.13.1** on T23, **since the next release** on T32/T33 (up to v1.13.4 the line read `stream 0: T23 direct mode, ...`). With `direct_mode=1`, stream 0 uses the ISP OSD instead of `IMP_OSD` (§12.9). Masks are opaque there (the alpha byte of `color` is ignored). On T23 up to v1.13.0 and on T32/T33 up to v1.13.4, stream 0 shows no overlays and no masks in direct mode: upgrade. |
+| `stream 0: direct mode, overlays and privacy masks drawn by the ISP OSD` | **Since v1.13.1** on T23, **since v1.13.5** on T32/T33 (up to v1.13.4 the line read `stream 0: T23 direct mode, ...`). With `direct_mode=1`, stream 0 uses the ISP OSD instead of `IMP_OSD` (§12.9). Masks are opaque there (the alpha byte of `color` is ignored). On T23 up to v1.13.0 and on T32/T33 up to v1.13.4, stream 0 shows no overlays and no masks in direct mode: upgrade. |
 
 **The two are different, and conflating them sends users on a needless
 restart.** `imp_osd_setup()` creates a region for each OSD item **only if that
@@ -2844,7 +2844,7 @@ curl -s -X POST -H "X-Timps-Token: $T" http://<cam>:8880/control \
 | `rc_mode capped_vbr/capped_quality has no classic-SoC equivalent -> using vbr` | W | Classic SoCs (T10–T30) have no capped modes. | §2.4 |
 | `rc_mode smart has no new-API equivalent -> using capped_quality` | W | T31/C100/T40/T41 have no `smart`. | §2.4 |
 | `encoder chn%d: ~%lu KB IDR at %d kbps/%d fps, AU buffer %d KB - lower videoN.bitrate` | W | **The livelock warning.** | Lower `videoN.bitrate`. §2.3 |
-| `first JPEG chn%d: wanted at %d.%03d s, StartRecvPic +%d ms, published +%d ms (frame age %d ms, %d poll misses, %zu B)` | I | **Since the next release.** Logged once per start: the first JPEG after start, times from the first request (monotonic clock). `frame age` is how long the captured frame waited for the encoder; on a T30 1080p it grows with the JPEG size. | None; start-up timing. |
+| `first JPEG chn%d: wanted at %d.%03d s, StartRecvPic +%d ms, published +%d ms (frame age %d ms, %d poll misses, %zu B)` | I | **Since v1.13.5.** Logged once per start: the first JPEG after start, times from the first request (monotonic clock). `frame age` is how long the captured frame waited for the encoder; on a T30 1080p it grows with the JPEG size. | None; start-up timing. |
 | `videoN.quality_lvl/change_pos/fluc_lvl: no equivalent field in this SoC's encoder API - values ignored` | W | Classic-SoC knobs on a new-API SoC. | §1.6 |
 | `videoN.i_bias_lvl: this SoC's SDK has no IMP_Encoder_SetChnQpIPDelta - value ignored` | W | T40/T41. | §1.6 |
 | `Encoder_SetChnQpBounds %d (%d..%d) failed - using SDK default range` | W | The SoC refused the QP bounds. | |
@@ -2956,10 +2956,10 @@ curl -s -X POST -H "X-Timps-Token: $T" http://<cam>:8880/control \
 | `osd updater thread create failed - overlays will not update` | E | Static OSD only from now on. | Restart. |
 | `osd item %d: no region on stream %d (disabled at startup) - enable persisted, applies on restart` | W | **An item disabled at boot has no region, so it cannot be enabled live.** | Restart. §2.7 |
 | `privacy %d: no region on stream %d (OSD+privacy off at startup) - persisted, applies on restart` | W | **Not** the OSD-item rule. All four privacy regions are pre-created (hidden when disabled) whenever the stream has an OSD group, so masks are normally live. This fires only when the stream has **no group at all** — `osd.enabled = 0` *and* no privacy region enabled at boot — or when `CreateRgn` failed. | Enable OSD or one privacy region in the file and restart **once**; after that every mask is live. §2.7 |
-| `stream 0: direct mode, overlays and privacy masks drawn by the ISP OSD` | I | **Since v1.13.1** on T23 (`tx-isp-t23` `direct_mode=1`), **since the next release** on T32/T33 (`IMP_FrameSource_GetDirectMode` > 0); up to v1.13.4 the line read `stream 0: T23 direct mode, ...`. In direct mode stream 0's frames never sit in memory, so its overlays go to the ISP OSD and its masks to the ISP mask blocks (max 8 + 4; masks opaque). Not on a rotated stream 0. | None. Before that (T23 up to v1.13.0, T32/T33 up to v1.13.4) stream 0 had no overlays or masks in direct mode. |
+| `stream 0: direct mode, overlays and privacy masks drawn by the ISP OSD` | I | **Since v1.13.1** on T23 (`tx-isp-t23` `direct_mode=1`), **since v1.13.5** on T32/T33 (`IMP_FrameSource_GetDirectMode` > 0); up to v1.13.4 the line read `stream 0: T23 direct mode, ...`. In direct mode stream 0's frames never sit in memory, so its overlays go to the ISP OSD and its masks to the ISP mask blocks (max 8 + 4; masks opaque). Not on a rotated stream 0. | None. Before that (T23 up to v1.13.0, T32/T33 up to v1.13.4) stream 0 had no overlays or masks in direct mode. |
 | `stream 0: ISP OSD regions re-sent after the first frame` / `stream 0: ISP OSD regions re-sent 2 s after channel 0 start` | I | **Since v1.13.1.** The driver takes OSD blocks only after channel 0 has streamed, so after a cold boot the first send can be dropped; timps sends all regions again at the first frame and once more 2 s after channel 0 starts. One of each per start is normal. | None. |
-| `ISP OSD item %d (%dx%d at %d,%d) not shown` | W | **Since v1.13.1**, direct mode (T23; T32/T33 since the next release): the ISP refused this overlay (`SetOsdRgnAttr`/`ShowOsdRgn`/`UpdateRgnAttrData_ISP` failed). Size and position are in the line. | Move or shrink the item; if every item fails right after boot, check for the re-send lines above. |
-| `ISP mask %d on stream 0 not applied` | W | **Since v1.13.1**, direct mode (T23; T32/T33 since the next release): `IMP_ISP_Tuning_SetMaskBlock` failed for privacy region %d. | Check the region lies inside the frame; up to 4 masks. |
+| `ISP OSD item %d (%dx%d at %d,%d) not shown` | W | **Since v1.13.1**, direct mode (T23; T32/T33 since v1.13.5): the ISP refused this overlay (`SetOsdRgnAttr`/`ShowOsdRgn`/`UpdateRgnAttrData_ISP` failed). Size and position are in the line. | Move or shrink the item; if every item fails right after boot, check for the re-send lines above. |
+| `ISP mask %d on stream 0 not applied` | W | **Since v1.13.1**, direct mode (T23; T32/T33 since v1.13.5): `IMP_ISP_Tuning_SetMaskBlock` failed for privacy region %d. | Check the region lies inside the frame; up to 4 masks. |
 
 ### 12.10 `MOTION` (`src/hal/imp_motion.c`)
 
@@ -3032,7 +3032,7 @@ Every one of these is discussed in §3.3–§3.6; the table is the index.
 | Message pattern | Level | Meaning | Action |
 | --- | --- | --- | --- |
 | `cannot bind http port %d` | E | **No HTTP, no `/control`, no WebUI bridge.** | Port in use. §8.6 |
-| `first snapshot: request at %d.%03d s, JPEG +%d ms, sent +%d ms` | I | **Since the next release.** Logged once per start: the first `/snapshot.jpg` served (monotonic clock). | None; start-up timing. |
+| `first snapshot: request at %d.%03d s, JPEG +%d ms, sent +%d ms` | I | **Since v1.13.5.** Logged once per start: the first `/snapshot.jpg` served (monotonic clock). | None; start-up timing. |
 | `http.https=%d: TLS setup failed (cert %s, key %s) - refusing port %d` | E | **Fail-closed: the listener is never bound**, so every client gets a connection refusal. | Fix the cert/key, or `http.https = 0`. §8.4 |
 | `http.https=%d but no USE_TLS in this build - port %d serves PLAIN HTTP` | E | The one deliberate asymmetry — the operator cannot fix it without a different binary, so it serves rather than dies. | Rebuild with TLS. |
 | `audio.talk_ws=1 needs TLS, port %d is plaintext%s - /talk off` | W | `/talk` will answer 426. | Enable TLS on the http port, or set `audio.talk_ws = 2` to accept plain `ws://` deliberately (the browser then needs a secure-context override to reach its microphone). §6.4 |
