@@ -6,6 +6,14 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Two start-up timing lines, logged once per start: `first JPEG chn%d: ...`
+  (request, `StartRecvPic`, publish, frame age) and `first snapshot: ...`
+  (request to sent). T30 (OpenIMP, IMX307 1080p): the first JPEG is published
+  97-232 ms after the request, mostly encode time of a 200-830 KB JPEG.
+  T30 OpenIMP binary +1.7 KB code.
+
 ### Fixed
 
 - T32/T33: OSD texts and logos no longer show opaque black boxes. In the

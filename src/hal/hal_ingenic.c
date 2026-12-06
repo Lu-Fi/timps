@@ -4170,9 +4170,13 @@ int hal_jpeg_reuse(unsigned *reused, unsigned *skipped)
 #endif
 }
 
+/* first JPEG of a start, logged once (fast-boot timing) */
+static int g_jfirst_done;
 static void *jpeg_thread(void *arg)
 {
     jchan *jc = (jchan*)arg;
+    int64_t jf_want = 0, jf_recv = 0;
+    int jf_miss = 0;
     /* P-01: each JPEG frame is assembled directly into a pooled packet
      * (hub_pkt_get) and handed off with hub_publish_take() - no persistent
      * jbuf scratch and no copy at publish. */
@@ -4212,6 +4216,8 @@ static void *jpeg_thread(void *arg)
         int snap_due = snap_configured &&
                         (nowj - jc->last_snapshot_us >= MS_SNAPSHOT_INTERVAL_US);
         int jwant = jc->active || snap_due || hub_active(jc->src);
+        if (jwant && !jf_want && !__atomic_load_n(&g_jfirst_done, __ATOMIC_RELAXED))
+            jf_want = nowj;
         if (!jwant) {
             /* fully idle: block until reactivated (see act_wait). snap_due is
              * time-based (no act_wake), so it rides the 1 s timeout re-poll. */
@@ -4247,6 +4253,7 @@ static void *jpeg_thread(void *arg)
             }
             dbg_jstartfail=0; receiving=1;
             cold_since = ms_now_us(); cold_recycles = 0;
+            if (jf_want && !jf_recv) jf_recv = cold_since;
             dbg_jpollfail = 0; dbg_jrecover_fails = 0;
         }
         /* in slices: at jpeg.fps=1 one sleep would hold up the stop join */
@@ -4257,6 +4264,7 @@ static void *jpeg_thread(void *arg)
 
         if (IMP_Encoder_PollingStream(jc->chn, g_hcfg->imp_polling_timeout)!=0){
             if (++dbg_jpollfail == 1) jmiss_t0 = ms_now_us();
+            jf_miss++;
             /* a lone miss is the normal cold start of an idle JPEG channel */
             if ((dbg_jpollfail % 20)==2)
                 LOGW(MOD,"jpeg chn%d: PollingStream idle (miss#%d) - encoder emits no frames",
@@ -4462,6 +4470,13 @@ static void *jpeg_thread(void *arg)
         /* Hand off to the hub. A 0-subscriber publish returns the buffer
          * straight to the pool - equivalent to the old jc->active/hub_active
          * gate, which only ever skipped the now-eliminated malloc+copy. */
+        if (jf_want && !__atomic_exchange_n(&g_jfirst_done, 1, __ATOMIC_RELAXED)){
+            int w = (int)(jf_want/1000), r = (int)(jf_recv/1000), p = (int)(pub_now/1000);
+            LOGI(MOD,"first JPEG chn%d: wanted at %d.%03d s, StartRecvPic +%d ms, published +%d ms "
+                 "(frame age %d ms, %d poll misses, %zu B)", jc->chn, w/1000, w%1000,
+                 r - w, p - w, pk->cap_age_us/1000, jf_miss, jlen);
+        }
+        jf_want = 0;
         hub_publish_take(jc->src, pk, pub_now, 1, MS_MEDIA_JPEG, pub_now);
         ae_it_max_on_frame(jc->fs_chn);   /* real delivery: see video_thread's call */
         if (jc->fs_chn == 0) imp_osd_isp_frame();
@@ -6103,6 +6118,7 @@ static int ing_init(const ms_config *cfg)
 static int ing_start(const ms_config *cfg)
 {
     g_nv=0; g_nj=0;
+    g_jfirst_done = 0;
     g_isp_started = 0;
 #if FCROP_TIER != CAP_TIER_UNSUPPORTED
     g_fcrop_booted = 0;   /* a start retry: no kick before fcrop_boot */

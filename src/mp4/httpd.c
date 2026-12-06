@@ -899,9 +899,20 @@ static void snap_qhook(struct fanqueue *q, void *ctx)
     ms_creg_set_queue(&g_clientreg, ((hconn *)ctx)->slot, q);
 }
 
+/* fast-boot timing: the first snapshot served after start */
+static __attribute__((noinline)) void snap_first_log(int64_t t0, int64_t enq)
+{
+    static int done;
+    if (__atomic_exchange_n(&done, 1, __ATOMIC_RELAXED)) return;
+    int r = (int)(t0/1000), j = (int)(enq/1000), e = (int)(ms_now_us()/1000);
+    LOGI(MOD,"first snapshot: request at %d.%03d s, JPEG +%d ms, sent +%d ms",
+         r/1000, r%1000, j - r, e - r);
+}
+
 static void snapshot_jpg(hconn *c, int src)
 {
     if (src < 0){ http_send_ex(c,"404 Not Found","text/plain",MEDIA_CORS,"no jpeg",7); return; }
+    int64_t t0 = ms_now_us();
     int busy = 0;
     ms_pkt *p = hub_grab_jpeg(src, HUB_JPEG_GRAB_WAIT_MS, &busy, snap_qhook, c);
     if (p) {
@@ -918,6 +929,7 @@ static void snapshot_jpg(hconn *c, int src)
             iov[1].iov_base = p->data;  iov[1].iov_len = p->len;
             csendv(c, iov, c->head ? 1 : 2);
         }
+        snap_first_log(t0, p->enq_us);
         pkt_unref(p);
     } else if (busy) {
         http_send_ex(c,"503 Service Unavailable","text/plain",MEDIA_CORS,"busy",4);

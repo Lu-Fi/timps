@@ -2844,6 +2844,7 @@ curl -s -X POST -H "X-Timps-Token: $T" http://<cam>:8880/control \
 | `rc_mode capped_vbr/capped_quality has no classic-SoC equivalent -> using vbr` | W | Classic SoCs (T10–T30) have no capped modes. | §2.4 |
 | `rc_mode smart has no new-API equivalent -> using capped_quality` | W | T31/C100/T40/T41 have no `smart`. | §2.4 |
 | `encoder chn%d: ~%lu KB IDR at %d kbps/%d fps, AU buffer %d KB - lower videoN.bitrate` | W | **The livelock warning.** | Lower `videoN.bitrate`. §2.3 |
+| `first JPEG chn%d: wanted at %d.%03d s, StartRecvPic +%d ms, published +%d ms (frame age %d ms, %d poll misses, %zu B)` | I | **Since the next release.** Logged once per start: the first JPEG after start, times from the first request (monotonic clock). `frame age` is how long the captured frame waited for the encoder; on a T30 1080p it grows with the JPEG size. | None; start-up timing. |
 | `videoN.quality_lvl/change_pos/fluc_lvl: no equivalent field in this SoC's encoder API - values ignored` | W | Classic-SoC knobs on a new-API SoC. | §1.6 |
 | `videoN.i_bias_lvl: this SoC's SDK has no IMP_Encoder_SetChnQpIPDelta - value ignored` | W | T40/T41. | §1.6 |
 | `Encoder_SetChnQpBounds %d (%d..%d) failed - using SDK default range` | W | The SoC refused the QP bounds. | |
@@ -3031,6 +3032,7 @@ Every one of these is discussed in §3.3–§3.6; the table is the index.
 | Message pattern | Level | Meaning | Action |
 | --- | --- | --- | --- |
 | `cannot bind http port %d` | E | **No HTTP, no `/control`, no WebUI bridge.** | Port in use. §8.6 |
+| `first snapshot: request at %d.%03d s, JPEG +%d ms, sent +%d ms` | I | **Since the next release.** Logged once per start: the first `/snapshot.jpg` served (monotonic clock). | None; start-up timing. |
 | `http.https=%d: TLS setup failed (cert %s, key %s) - refusing port %d` | E | **Fail-closed: the listener is never bound**, so every client gets a connection refusal. | Fix the cert/key, or `http.https = 0`. §8.4 |
 | `http.https=%d but no USE_TLS in this build - port %d serves PLAIN HTTP` | E | The one deliberate asymmetry — the operator cannot fix it without a different binary, so it serves rather than dies. | Rebuild with TLS. |
 | `audio.talk_ws=1 needs TLS, port %d is plaintext%s - /talk off` | W | `/talk` will answer 426. | Enable TLS on the http port, or set `audio.talk_ws = 2` to accept plain `ws://` deliberately (the browser then needs a secure-context override to reach its microphone). §6.4 |
