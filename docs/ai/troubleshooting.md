@@ -609,8 +609,8 @@ timps starts the framesource/encoder **when a client attaches** and stops it
   `framesource 0 disabled (idle)` with no client is the ISP latch kick after a
   `running_mode` or flip change (day/night switch, re-assert, probe); **since
   v1.10.0** the disable comes after the 2 s debounce, before it came
-  500 ms after the enable. **Since v1.13.4** T20/T21/T31 kick only
-  for a flip change, not for `running_mode`.
+  500 ms after the enable. **Since v1.13.4** T20/T21/T31 (T30 since
+  the next release) kick only for a flip change, not for `running_mode`.
 - **Open-stack T23/T40/T41 (since v1.10.0), every SoC since v1.12.0:**
   `general.fs_keepalive` defaults to on there, so each stream logs `framesource N enabled` once at
   start and `framesource N disabled (idle)` **never** while the daemon runs;

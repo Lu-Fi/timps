@@ -14,6 +14,17 @@ semantic versioning.
   97-232 ms after the request, mostly encode time of a 200-830 KB JPEG.
   T30 OpenIMP binary +1.7 KB code.
 
+### Changed
+
+- T30: `image.hflip`/`image.vflip` and `image.running_mode` are set once per
+  pipeline start, as on T20/T21/T31 since v1.13.4: no re-set at each chn0
+  idle->active edge, and a `running_mode` change neither re-sets the flip
+  (one 120 ms SDK wait less) nor kicks chn0. Measured 2026-12-06 on a T30
+  (OpenIMP, IMX307, `general.fs_keepalive = 0`, `hflip = 1`, test build with
+  this behaviour switched on at run time): the flip held over 5 chn0
+  re-enables and 4 mode switches, and a mode Set latched within 2 s with chn0
+  idle. T30 OpenIMP binary -48 B code.
+
 ### Fixed
 
 - T32/T33: OSD texts and logos no longer show opaque black boxes. In the

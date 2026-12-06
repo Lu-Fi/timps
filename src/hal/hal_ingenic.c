@@ -504,11 +504,12 @@ static void isp_apply_flips(void)
     isp_apply_image("hflip");
     isp_apply_image("vflip");
 }
-/* T20/T21/T31: flip and running_mode survived chn0 idle->active edges and
- * mode switches without being set again (2026-12-05, 10 edges, 4 switches
- * per SoC), and a running_mode Set latched with chn0 idle. They are set once
- * per start there, like raptor and prudynt do. Other SoCs untested. */
-#if defined(PLATFORM_T20) || defined(PLATFORM_T21) || defined(PLATFORM_T31)
+/* T20/T21/T30/T31: flip and running_mode survived chn0 idle->active edges
+ * and mode switches without being set again (2026-12-05/06, 5-10 edges,
+ * 4 switches per SoC), and a running_mode Set latched with chn0 idle. They
+ * are set once per start there, like raptor and prudynt do. Other SoCs
+ * untested. */
+#if defined(PLATFORM_T20) || defined(PLATFORM_T21) || defined(PLATFORM_T30) || defined(PLATFORM_T31)
 #define ISP_LATCH_HOLDS 1
 #endif
 static int g_isp_started;
