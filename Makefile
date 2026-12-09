@@ -305,7 +305,7 @@ IMPLIBS ?= -l:libimp.a -l:libalog.a -l:libsysutils.a
 # against a distro/buildroot that only ships libfaac.so.
 FAACLIB ?= -l:libfaac.a
 
-.PHONY: all target sim clean strip test-auth test-clients test-config test-fmp4 test-fanqueue test-hub-pool test-hub-idr test-stun test-srtp test-wt test-daynight-sun test-daynight-read test-timelapse-prune test-record-ring test-fs-rot test-fs-ref test-libimp-check test-stopgate test-dn-replay test-hub-hold test-roi
+.PHONY: all target sim clean strip test-auth test-clients test-config test-fmp4 test-fanqueue test-hub-pool test-hub-idr test-stun test-srtp test-wt test-wt-e2e sim-wt test-daynight-sun test-daynight-read test-timelapse-prune test-record-ring test-fs-rot test-fs-ref test-libimp-check test-stopgate test-dn-replay test-hub-hold test-roi
 
 all: target
 
@@ -348,7 +348,7 @@ sim:
 	  $(if $(filter 1,$(USE_TRACE)),-DUSE_TRACE) \
 	  $(if $(filter 1,$(USE_SRT)),-DUSE_SRT) \
 	  $(SIM_CFLAGS) \
-	  -Isrc $(SIM_SRC) $(LDFLAGS) $(if $(filter 1,$(USE_SRT)),-lsrt) -lpthread -lm -o $(BIN)-sim
+	  -Isrc $(SIM_SRC) $(SIM_EXTRA_SRC) $(LDFLAGS) $(if $(filter 1,$(USE_SRT)),-lsrt) $(SIM_LIBS) -lpthread -lm -o $(BIN)-sim
 	@echo "built $(BIN)-sim (host simulation backend, USE_CONTROL=$(USE_CONTROL) USE_DAYNIGHT=$(USE_DAYNIGHT) USE_RECORD=$(USE_RECORD) USE_TIMELAPSE=$(USE_TIMELAPSE) USE_TRACE=$(USE_TRACE) USE_SRT=$(USE_SRT) USE_LTO=$(USE_LTO))"
 
 # Self-contained authentication fail-closed test: build the host sim (with
@@ -557,6 +557,23 @@ test-wt:
 	$(HOSTCC) $(CFLAGS) -DUSE_WEBTORRENT -Isrc $(WTTEST_SRC) \
 	  $(LDFLAGS) -lpthread -o $(BIN)-wttest
 	@python3 scripts/test_wt.py ./$(BIN)-wttest; rc=$$?; rm -f $(BIN)-wttest; exit $$rc
+
+# End-to-end signalling of the WebTorrent path on loopback: a host sim with
+# WebRTC + WebTorrent (needs a host mbedTLS 3.x with MBEDTLS_THREADING_C and
+# MBEDTLS_SSL_DTLS_SRTP, e.g. built from thingino's mbedtls source), the
+# local tracker scripts/wt_test_tracker.py, a fake STUN server and a scripted
+# viewer. Needs openssl and ffmpeg. Not part of the plain `make sim`.
+WT_SIM_SRC := src/tls.c src/sha1.c src/webrtc/stun.c src/webrtc/srtp.c src/webrtc/dtls.c \
+              src/webrtc/webrtc.c src/webtorrent/wt.c src/webtorrent/wt_ws.c src/webtorrent/wt_proto.c
+sim-wt:
+	@test -n "$(MBEDTLS_INC)" -a -n "$(MBEDTLS_LIB)" || { echo "set MBEDTLS_INC and MBEDTLS_LIB" >&2; exit 1; }
+	$(MAKE) sim USE_CONTROL=1 BIN=$(BIN) SIM_EXTRA_SRC="$(WT_SIM_SRC)" \
+	  SIM_CFLAGS="-DUSE_TLS -DUSE_WEBRTC -DUSE_WEBTORRENT -I$(MBEDTLS_INC) $(SIM_CFLAGS)" \
+	  SIM_LIBS="-L$(MBEDTLS_LIB) -lmbedtls -lmbedx509 -lmbedcrypto"
+test-wt-e2e: sim-wt
+	@python3 scripts/test_wt_e2e.py ./$(BIN)-sim
+	$(MAKE) sim-wt BIN=$(BIN)-opus SIM_CFLAGS="-DUSE_STREAM_OPUS $(SIM_CFLAGS)"
+	@python3 scripts/test_wt_e2e.py ./$(BIN)-opus-sim --opus; rc=$$?; rm -f $(BIN)-opus-sim; exit $$rc
 
 # Host-only test for the libimp fit decision (src/hal/libimp_check.c) with an
 # injected symbol lookup: flavour mismatch, missing required name, exit codes;
