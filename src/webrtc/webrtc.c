@@ -68,6 +68,20 @@
  * audio; the slack is for an offer that also carries an m=application
  * (data channel), which is answered rejected rather than refused outright. */
 #define WEBRTC_MAX_MSEC 4
+#ifdef USE_WEBTORRENT
+/* Hole punch for a remote viewer: ICE checks to its offered IPv4 candidates
+ * every WEBRTC_PUNCH_MS until its own checks latch a peer, for at most
+ * WEBRTC_PUNCH_US. Each is a packet to an address the offer named, so only
+ * after the HMAC check (wt.c) and only to a bounded set. */
+#define WEBRTC_PUNCH_MAX 16
+#define WEBRTC_PUNCH_MS  200
+#define WEBRTC_PUNCH_US  (5LL * 1000000)
+/* srflx query on the session socket: tries x wait */
+#define WEBRTC_STUN_TRIES 3
+#define WEBRTC_STUN_MS    300
+/* RFC 8445 5.1.2.1: type 100 (srflx), local 65535, component 1 */
+#define WEBRTC_PRIO_SRFLX 1694498815u
+#endif
 
 typedef struct {
     volatile int       used;
@@ -99,6 +113,16 @@ typedef struct {
     int                cid;               /* clients.h entry while streaming */
     char               ua[CLIENTS_AGENT_MAX];   /* the WHEP POST's User-Agent */
     int64_t            last_idr_us;
+#ifdef USE_STREAM_OPUS
+    int                acodec;            /* MS_AC_PCMU/PCMA/OPUS */
+#endif
+#ifdef USE_WEBTORRENT
+    int                remote;            /* came through a WebTorrent tracker */
+    char               rpwd[257];         /* the offer's ice-pwd, for the punch */
+    uint8_t            tiebreak[8];
+    struct sockaddr_in punch[WEBRTC_PUNCH_MAX];
+    int                npunch;
+#endif
 } wrtc_session;
 
 static wrtc_session   g_sess[WEBRTC_MAX_SESSIONS];
@@ -350,6 +374,28 @@ static int pick_g711_pt(const sdp_msec *ms, int acodec)
     return -1;
 }
 
+#ifdef USE_STREAM_OPUS
+/* the offer's payload type for opus/48000/2, or -1 */
+static int pick_opus_pt(const sdp_msec *ms)
+{
+    char pt[8];
+    const char *m = ms->fmts;
+    while (*m) {
+        while (*m == ' ') m++;
+        if (!*m || *m == '\r' || *m == '\n') break;
+        m += sdp_tok(m, pt, sizeof pt);
+        int ptn = pt_num(pt);
+        if (ptn < 0) continue;
+        char want[32], rm[64];
+        snprintf(want, sizeof want, "a=rtpmap:%s ", pt);
+        const char *r = sdp_line_n(ms->beg, ms->end, want);
+        if (r && sdp_rest(r, rm, sizeof rm) > 0 && !strncasecmp(rm, "opus/48000", 10))
+            return ptn;
+    }
+    return -1;
+}
+#endif
+
 /* "AA:BB:..." (RFC 8122) -> 32 raw bytes. Returns 0 on success. Rejects
  * anything but sha-256: it is what every browser offers, and quietly
  * accepting an algorithm we then compare with SHA-256 would pass every
@@ -503,8 +549,14 @@ static int sess_start_media(wrtc_session *s)
                    wrtc_rtp_out, s);
     s->vtrack.ssrc = s->ssrc;      /* the a=ssrc the answer already promised */
     if (s->have_audio) {
+#ifdef USE_STREAM_OPUS
+        /* RFC 7587: the Opus RTP clock is 48 kHz whatever the encoder runs at */
+        rtp_track_init(&s->atrack, s->apt, s->acodec == MS_AC_OPUS ? 48000 : 8000,
+                       WEBRTC_MTU, "timps", wrtc_rtp_out, s);
+#else
         rtp_track_init(&s->atrack, s->apt, 8000, WEBRTC_MTU, "timps",
                        wrtc_rtp_out, s);
+#endif
         s->atrack.ssrc = s->assrc;
     }
 
@@ -538,12 +590,45 @@ static int drive_handshake(wrtc_session *s, int *connected)
             return -1;
         }
         *connected = 1;
+#ifdef USE_STREAM_OPUS
+        LOGI(MOD, "%s: DTLS+SRTP up, streaming video%d pt=%d ssrc=%u%s",
+             s->id, s->chn, s->pt, s->ssrc,
+             !s->have_audio ? "" : s->acodec == MS_AC_OPUS ? " + Opus audio" :
+             " + G.711 audio");
+#else
         LOGI(MOD, "%s: DTLS+SRTP up, streaming video%d pt=%d ssrc=%u%s",
              s->id, s->chn, s->pt, s->ssrc,
              s->have_audio ? " + G.711 audio" : "");
+#endif
     }
     return r < 0 ? -1 : 0;
 }
+
+#ifdef USE_WEBTORRENT
+/* ICE checks from the camera to the remote viewer's candidates: they open
+ * this side's NAT mapping towards the viewer, so the viewer's own checks
+ * (it is the controlling, full-ICE side) can come in. Answers to them are
+ * Binding Success Responses, which the demux below drops. Sending them
+ * latches nothing: only an incoming check that passes MESSAGE-INTEGRITY sets
+ * the peer, so the DTLS cookie note in dtls.c still holds. */
+static void send_punch(wrtc_session *s)
+{
+    char user[96], tok[33];
+    uint8_t txid[12], pkt[STUN_MAX_MSG];
+    /* USERNAME is "<receiver ufrag>:<sender ufrag>"; expect_user is ours first */
+    snprintf(user, sizeof user, "%s:%s", s->expect_user + 9, s->lufrag);
+    auth_gen_token(tok);
+    memcpy(txid, tok, sizeof txid);
+    for (int i = 0; i < s->npunch; i++) {
+        txid[0] = (uint8_t)(tok[0] + i);
+        int n = stun_build_request(pkt, sizeof pkt, txid, user, s->rpwd,
+                                   WEBRTC_PRIO_SRFLX, s->tiebreak);
+        if (n > 0)
+            sendto(s->fd, pkt, (size_t)n, 0, (struct sockaddr *)&s->punch[i],
+                   sizeof s->punch[i]);
+    }
+}
+#endif
 
 /* Datagrams drained per loop pass. One recvfrom() per pass let a trivial UDP
  * flood to the (guessable) media port tail-drop the consent checks, DTLS and
@@ -556,12 +641,25 @@ static void *sess_thread(void *arg)
     uint8_t buf[2048];
     int64_t born = ms_now_us(), last_rx = born;
     int connected = 0, got_key = 0;
+#ifdef USE_WEBTORRENT
+    int64_t next_punch = born;
+#endif
 
     while (s->run) {
         struct pollfd p = { .fd = s->fd, .events = POLLIN, .revents = 0 };
+#ifdef USE_WEBTORRENT
+        int punching = s->npunch && !s->have_peer &&
+                       ms_now_us() - born < WEBRTC_PUNCH_US;
+        if (punching && ms_now_us() >= next_punch) {
+            send_punch(s);
+            next_punch = ms_now_us() + WEBRTC_PUNCH_MS * 1000;
+        }
+        int pr = poll(&p, 1, connected ? 0 : ((s->dtls) ? 20 : (punching ? 50 : 250)));
+#else
         /* Once media flows the blocking wait moves to the fanqueue below, so
          * the socket is only drained, not waited on. */
         int pr = poll(&p, 1, connected ? 0 : ((s->dtls) ? 20 : 250));
+#endif
         if (pr < 0) { if (errno == EINTR) continue; break; }
         int dead = 0;
         for (int k = 0; !dead && pr > 0 && (p.revents & POLLIN) && k < WEBRTC_RX_BURST; k++) {
@@ -667,8 +765,16 @@ static void *sess_thread(void *arg)
                             clients_latency(s->cid, now - pk->enq_us + pk->cap_age_us);
                     }
                 } else if (pk->media == MS_MEDIA_AUDIO && s->have_audio) {
-                    if (rtp_send_g711(&s->atrack, pk->data, pk->len,
-                                      pk->pts_us) >= 0)
+                    if (
+#ifdef USE_STREAM_OPUS
+                        (s->acodec == MS_AC_OPUS
+                         ? rtp_send_opus(&s->atrack, pk->data, pk->len, pk->pts_us)
+                         : rtp_send_g711(&s->atrack, pk->data, pk->len, pk->pts_us))
+#else
+                        rtp_send_g711(&s->atrack, pk->data, pk->len,
+                                      pk->pts_us)
+#endif
+                        >= 0)
                         rtp_sr_anchor(&s->atrack,
                                       pk->enq_us > 0 ? pk->enq_us : now);
                 }
@@ -730,8 +836,85 @@ static int udp_bind_session(void)
 
 /* ---------------- WHEP ---------------- */
 
+#ifdef USE_WEBTORRENT
+/* A candidate address becomes the destination of our checks, so an offer
+ * must not aim them at the camera itself, at multicast/broadcast or at "this
+ * network". Private ranges stay: a viewer on the same LAN is a real peer. */
+static int punch_addr_ok(uint32_t h)
+{
+    return (h >> 24) != 0 && (h >> 24) != 127 && (h >> 16) != 0xA9FE &&
+           h < 0xE0000000u;
+}
+
+/* IPv4 UDP component-1 candidates of the offer, any level, deduplicated */
+static void parse_punch(wrtc_session *s, const char *sdp)
+{
+    for (const char *p = sdp; p && *p; ) {
+        if (!strncmp(p, "a=candidate:", 12)) {
+            char line[256], fnd[33], tr[8], addr[64], typ[16];
+            int comp, port;
+            unsigned prio;
+            struct in_addr a;
+            sdp_rest(p + 12, line, sizeof line);
+            if (sscanf(line, "%32s %d %7s %u %63s %d typ %15s", fnd, &comp, tr,
+                       &prio, addr, &port, typ) == 7 &&
+                comp == 1 && !strcasecmp(tr, "udp") && port > 0 && port < 65536 &&
+                inet_pton(AF_INET, addr, &a) == 1 && punch_addr_ok(ntohl(a.s_addr))) {
+                int dup = 0;
+                for (int i = 0; i < s->npunch; i++)
+                    if (s->punch[i].sin_addr.s_addr == a.s_addr &&
+                        s->punch[i].sin_port == htons((uint16_t)port)) dup = 1;
+                if (!dup && s->npunch < WEBRTC_PUNCH_MAX) {
+                    struct sockaddr_in *d = &s->punch[s->npunch++];
+                    memset(d, 0, sizeof *d);
+                    d->sin_family = AF_INET;
+                    d->sin_addr = a;
+                    d->sin_port = htons((uint16_t)port);
+                }
+            }
+        }
+        const char *e = strchr(p, '\n');
+        p = e ? e + 1 : NULL;
+    }
+}
+
+/* Binding Request from the session socket to the STUN server: the public
+ * address of exactly this socket, fresh per session. 1 = *out set. */
+static int srflx_query(int fd, const struct sockaddr_in *stun, struct sockaddr_in *out)
+{
+    char tok[33];
+    uint8_t txid[12], pkt[64], rsp[STUN_MAX_MSG];
+    for (int t = 0; t < WEBRTC_STUN_TRIES; t++) {
+        auth_gen_token(tok);
+        memcpy(txid, tok, sizeof txid);
+        int n = stun_build_request(pkt, sizeof pkt, txid, NULL, NULL, 0, NULL);
+        if (n <= 0 || sendto(fd, pkt, (size_t)n, 0, (const struct sockaddr *)stun,
+                             sizeof *stun) < 0) continue;
+        int64_t end = ms_now_us() + WEBRTC_STUN_MS * 1000;
+        for (;;) {
+            int64_t left = (end - ms_now_us()) / 1000;
+            if (left <= 0) break;
+            struct pollfd pf = { .fd = fd, .events = POLLIN, .revents = 0 };
+            if (poll(&pf, 1, (int)left) <= 0) continue;
+            struct sockaddr_in from;
+            socklen_t fl = sizeof from;
+            int r = (int)recvfrom(fd, rsp, sizeof rsp, MSG_DONTWAIT,
+                                  (struct sockaddr *)&from, &fl);
+            if (r > 0 && from.sin_addr.s_addr == stun->sin_addr.s_addr &&
+                stun_parse_success(rsp, r, txid, out))
+                return 1;
+        }
+    }
+    return 0;
+}
+
+static int answer_offer(const char *offer, const char *local_ip, int req_chn,
+                        const char *agent, char *ans, int anscap, char *sid, int sidcap,
+                        wrtc_remote *rm)
+#else
 int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
                 const char *agent, char *ans, int anscap, char *sid, int sidcap)
+#endif
 {
     if (!g_dtls_ctx) return 404;
     if (!offer || strncmp(offer, "v=0", 3)) return 400;
@@ -761,7 +944,14 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
      * used - but an offer without one is malformed, and answering it would
      * leave the browser's checks unanswerable for a reason we chose not to
      * notice. */
+#ifdef USE_WEBTORRENT
+    char rpwd[257] = "";
+    if ((p = sdp_attr(&off, vm, "a=ice-pwd:")) == NULL) return 400;
+    /* kept for the hole punch; a cut pwd would sign checks nobody accepts */
+    if (rm && sdp_tok(p, rpwd, sizeof rpwd) == (int)sizeof rpwd - 1) return 400;
+#else
     if (!sdp_attr(&off, vm, "a=ice-pwd:")) return 400;
+#endif
 
     uint8_t peer_fp[32];
     if ((p = sdp_attr(&off, vm, "a=fingerprint:")) == NULL ||
@@ -790,6 +980,20 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
         }
 
     int chn = g_chn_cfg;
+#ifdef USE_WEBTORRENT
+    if (rm) {
+        /* a=x-raptor-stream: 1 = sub stream, anything else main; then the
+         * other stream when the chosen one is not running or not H264 */
+        int want = rm->stream == 1 ? 1 : 0, vc = -1;
+        chn = -1;
+        for (int k = 0; k < 2 && chn < 0; k++) {
+            int c = k ? !want : want;
+            if (c < MS_MAX_VSTREAM && hub_get_video_params(c, &vc, NULL, NULL, NULL) &&
+                vc == MS_VC_H264) chn = c;
+        }
+        if (chn < 0) return WRTC_NO_H264;
+    } else
+#endif
     if (req_chn >= 0) {
         /* an explicit ?chn= for a stream that is not running is the client's
          * mistake, not a warm-up to wait out */
@@ -853,6 +1057,15 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
          * already G.711); otherwise the optional audio.codec2 side-encode,
          * which exists precisely because AAC cannot ride this transport. */
         if (!hub_get_audio(&acodec, &arate, &ach)) acodec = MS_AC_NONE;
+#ifdef USE_STREAM_OPUS
+        /* audio.codec = opus goes out as is (the WebTorrent viewer page
+         * offers nothing else); otherwise codec2's G.711 as before */
+        if (acodec == MS_AC_OPUS && strstr(am->proto, "SAVP") &&
+            bundle_has(&off, vm->mid) && bundle_has(&off, am->mid))
+            apt = pick_opus_pt(am);
+        if (apt < 0)
+#endif
+        {
         if (acodec != MS_AC_PCMU && acodec != MS_AC_PCMA) {
             if (hub_get_audio2(&acodec, &arate, &ach)) asrc = HUB_AUDIO_SRC2;
             else acodec = MS_AC_NONE;
@@ -861,6 +1074,7 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
             strstr(am->proto, "SAVP") &&
             bundle_has(&off, vm->mid) && bundle_has(&off, am->mid))
             apt = pick_g711_pt(am, acodec);
+        }
         if (apt >= 0) am->accept = 1;
         else LOGI(MOD, "audio m-section answered with port 0 (hub codec %d, "
                        "no matching G.711 payload type in one BUNDLE)", acodec);
@@ -868,9 +1082,21 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
 
     pthread_mutex_lock(&g_mx);
     wrtc_session *s = NULL;
+#ifdef USE_WEBTORRENT
+    /* remote viewers share the slots with LAN WHEP but never take more than
+     * webtorrent.max_sessions of them, and never evict anyone */
+    int nremote = 0;
+    for (int i = 0; i < WEBRTC_MAX_SESSIONS; i++)
+        if (g_sess[i].used && g_sess[i].remote) nremote++;
+    if (!rm || nremote < rm->max_remote)
+#endif
     for (int i = 0; i < WEBRTC_MAX_SESSIONS; i++)
         if (!g_sess[i].used) { s = &g_sess[i]; break; }
+#ifdef USE_WEBTORRENT
+    if (!s) { pthread_mutex_unlock(&g_mx); return rm ? WRTC_FULL : 503; }
+#else
     if (!s) { pthread_mutex_unlock(&g_mx); return 503; }
+#endif
     memset(s, 0, sizeof *s);
     s->gen  = ++g_gen_ctr;
     s->used = 1;
@@ -886,6 +1112,17 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
     s->pt  = pt;
     memcpy(s->peer_fp, peer_fp, sizeof s->peer_fp);
     if (am && am->accept) { s->have_audio = 1; s->apt = apt; s->asrc = asrc; }
+#ifdef USE_STREAM_OPUS
+    s->acodec = acodec;
+#endif
+#ifdef USE_WEBTORRENT
+    if (rm) {
+        s->remote = 1;
+        memcpy(s->rpwd, rpwd, sizeof s->rpwd);
+        parse_punch(s, offer);
+        rm->audio = s->have_audio;
+    }
+#endif
 
     /* ICE credentials: auth_gen_token() is the /dev/urandom-backed generator
      * the control token already uses. 8 hex chars of ufrag and 32 of pwd sit
@@ -936,6 +1173,26 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
         }
         s->port = ntohs(a.sin_port);
     }
+#ifdef USE_WEBTORRENT
+    struct sockaddr_in sx;
+    int have_sx = 0;
+    if (rm) {
+        auth_gen_token(tok);
+        memcpy(s->tiebreak, tok, sizeof s->tiebreak);
+        rm->srflx_ok = -1;
+        if (rm->stun) {
+            have_sx = srflx_query(s->fd, rm->stun, &sx);
+            rm->srflx_ok = have_sx;
+            if (have_sx) {
+                char sip[INET_ADDRSTRLEN];
+                inet_ntop(AF_INET, &sx.sin_addr, sip, sizeof sip);
+                snprintf(rm->srflx, sizeof rm->srflx, "%s:%u", sip, ntohs(sx.sin_port));
+                /* a camera with a public address has nothing to add */
+                if (!strcmp(sip, local_ip) && ntohs(sx.sin_port) == s->port) have_sx = 0;
+            }
+        }
+    }
+#endif
 
     char fmtp[1024];
     int fn = vparam_sdp_fmtp(&vp, pt, fmtp, sizeof fmtp);
@@ -1002,7 +1259,19 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
                 "a=ssrc:%u cname:timps\r\n"
                 "a=ssrc:%u msid:timps timps-video\r\n",
                 pt, pt, pt, fmtp, s->ssrc, s->ssrc);
-        } else {
+        }
+#ifdef USE_STREAM_OPUS
+        else if (acodec == MS_AC_OPUS) {
+            sb_add(&b,
+                "a=rtpmap:%d opus/48000/2\r\n"
+                "a=ptime:40\r\n"
+                "a=msid:timps timps-audio\r\n"
+                "a=ssrc:%u cname:timps\r\n"
+                "a=ssrc:%u msid:timps timps-audio\r\n",
+                apt, s->assrc, s->assrc);
+        }
+#endif
+        else {
             sb_add(&b,
                 /* 40 ms is what the AI capture actually delivers per frame
                  * (numPerFrm = rate*40/1000 in hal_ingenic.c), so that is what
@@ -1015,9 +1284,21 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
                 apt, acodec == MS_AC_PCMA ? "PCMA" : "PCMU",
                 s->assrc, s->assrc);
         }
+#ifdef USE_WEBTORRENT
+        sb_add(&b, "a=candidate:1 1 udp 2130706431 %s %d typ host\r\n",
+               local_ip, s->port);
+        if (have_sx) {
+            char sip[INET_ADDRSTRLEN];
+            inet_ntop(AF_INET, &sx.sin_addr, sip, sizeof sip);
+            sb_add(&b, "a=candidate:2 1 udp %u %s %u typ srflx raddr %s rport %d\r\n",
+                   WEBRTC_PRIO_SRFLX, sip, ntohs(sx.sin_port), local_ip, s->port);
+        }
+        sb_add(&b, "a=end-of-candidates\r\n");
+#else
         sb_add(&b,
             "a=candidate:1 1 udp 2130706431 %s %d typ host\r\n"
             "a=end-of-candidates\r\n", local_ip, s->port);
+#endif
     }
     if (b.ovf) { sess_release(s); return 500; }
     snprintf(sid, (size_t)sidcap, "%s", s->id);
@@ -1031,12 +1312,61 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
         return 503;
     }
     pthread_detach(s->thr);
+#if defined(USE_STREAM_OPUS) || defined(USE_WEBTORRENT)
+    const char *via = "WHEP";
+    const char *atx = s->have_audio ? (acodec == MS_AC_PCMA ? ", PCMA" : ", PCMU") : "";
+#ifdef USE_WEBTORRENT
+    if (rm) via = "WebTorrent";
+#endif
+#ifdef USE_STREAM_OPUS
+    if (s->have_audio && acodec == MS_AC_OPUS) atx = ", Opus";
+#endif
+    LOGI(MOD, "%s: answered %s offer, ICE-lite candidate %s:%d, video%d H264 pt=%d%s%s",
+         s->id, via, local_ip, s->port, chn, pt, atx,
+         s->have_audio && s->asrc == HUB_AUDIO_SRC2 ? " (codec2)" : "");
+#else
     LOGI(MOD, "%s: answered WHEP offer, ICE-lite candidate %s:%d, H264 pt=%d%s%s",
          s->id, local_ip, s->port, pt,
          s->have_audio ? (acodec == MS_AC_PCMA ? ", PCMA" : ", PCMU") : "",
          s->have_audio && s->asrc == HUB_AUDIO_SRC2 ? " (codec2)" : "");
+#endif
     return 201;
 }
+
+#ifdef USE_WEBTORRENT
+int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
+                const char *agent, char *ans, int anscap, char *sid, int sidcap)
+{
+    return answer_offer(offer, local_ip, req_chn, agent, ans, anscap, sid, sidcap, NULL);
+}
+
+int webrtc_answer_remote(const char *offer, const char *local_ip, wrtc_remote *rm,
+                         char *ans, int anscap, char *sid, int sidcap)
+{
+    if (!g_dtls_ctx) return 404;
+    return answer_offer(offer, local_ip, -1, "webtorrent", ans, anscap, sid, sidcap, rm);
+}
+
+int webrtc_remote_sessions(void)
+{
+    int n = 0;
+    pthread_mutex_lock(&g_mx);
+    for (int i = 0; i < WEBRTC_MAX_SESSIONS; i++)
+        if (g_sess[i].used && g_sess[i].remote) n++;
+    pthread_mutex_unlock(&g_mx);
+    return n;
+}
+
+int webrtc_remote_audio(void)
+{
+#ifdef USE_STREAM_OPUS
+    int ac = MS_AC_NONE, r, ch;
+    return hub_get_audio(&ac, &r, &ch) && ac == MS_AC_OPUS;
+#else
+    return 0;
+#endif
+}
+#endif
 
 int webrtc_delete(const char *id)
 {

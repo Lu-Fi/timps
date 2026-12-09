@@ -2,12 +2,12 @@
  *
  * Answer a browser's SDP offer, respond to its STUN connectivity checks as an
  * ICE-lite peer, complete the DTLS handshake as the passive side, then send
- * the hub's H264 stream - and, when the daemon's audio.codec really is G.711,
- * the audio source bundled alongside it - through the rtsp/rtp.c packetizer
- * and srtp.c.
- * Deliberately NOT here: Opus or AAC audio (an offer's audio m-section is
- * answered with port 0 instead), NACK/retransmission, FEC, simulcast,
- * congestion control, H265, IPv6, RTP header extensions.
+ * the hub's H264 stream - and, when the daemon's audio.codec really is G.711
+ * (or Opus in a USE_STREAM_OPUS build), the audio source bundled alongside
+ * it - through the rtsp/rtp.c packetizer and srtp.c.
+ * Deliberately NOT here: AAC audio (an offer's audio m-section is answered
+ * with port 0 instead), NACK/retransmission, FEC, simulcast, congestion
+ * control, H265, IPv6, RTP header extensions.
  * Only compiled with USE_WEBRTC.
  */
 #ifndef MS_WEBRTC_H
@@ -38,6 +38,31 @@ int  webrtc_whep(const char *offer, const char *local_ip, int req_chn,
  * frees the slot immediately instead of burning the 30 s idle timeout.
  * Returns the HTTP status: 200 for a session that existed, 404 otherwise. */
 int  webrtc_delete(const char *id);
+
+#ifdef USE_WEBTORRENT
+#include <netinet/in.h>
+/* Remote viewer through a WebTorrent tracker (src/webtorrent/wt.c). The offer
+ * is already authenticated (HMAC) when it gets here. */
+typedef struct {
+    int stream;                       /* a=x-raptor-stream; -1 = none */
+    int max_remote;                   /* webtorrent.max_sessions */
+    const struct sockaddr_in *stun;   /* resolved STUN server, NULL = no query */
+    /* out */
+    int  srflx_ok;                    /* -1 not tried, 0 failed, 1 ok */
+    char srflx[24];                   /* "a.b.c.d:port" */
+    int  audio;                       /* audio m-section answered */
+} wrtc_remote;
+/* WRTC_NO_H264: neither stream is H264; WRTC_FULL: remote cap or no slot */
+#define WRTC_NO_H264 415
+#define WRTC_FULL    429
+/* Same answer as webrtc_whep() plus a srflx candidate (STUN query on the
+ * session socket) and hole-punch checks to the offer's candidates. */
+int  webrtc_answer_remote(const char *offer, const char *local_ip, wrtc_remote *rm,
+                          char *ans, int anscap, char *sid, int sidcap);
+int  webrtc_remote_sessions(void);
+/* 1 when an answer now would carry audio for a WebTorrent viewer (Opus) */
+int  webrtc_remote_audio(void);
+#endif
 
 #endif /* USE_WEBRTC */
 #endif
