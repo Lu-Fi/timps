@@ -382,4 +382,117 @@ void ms_tls_close(ms_tls_conn *c)
     free(c);
 }
 
+#ifdef USE_WEBTORRENT
+#if defined(MBEDTLS_PSA_CRYPTO_C)
+#include <psa/crypto.h>
+#endif
+
+struct ms_tls_cctx {
+    mbedtls_ssl_config       conf;
+    mbedtls_x509_crt         ca;
+    mbedtls_entropy_context  entropy;
+    mbedtls_ctr_drbg_context drbg;
+};
+
+ms_tls_cctx *ms_tls_cctx_new(int verify, const char *ca_file, int *ca_missing)
+{
+    *ca_missing = 0;
+    ms_tls_cctx *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    mbedtls_ssl_config_init(&c->conf);
+    mbedtls_x509_crt_init(&c->ca);
+    mbedtls_entropy_init(&c->entropy);
+    mbedtls_ctr_drbg_init(&c->drbg);
+#if defined(MBEDTLS_PSA_CRYPTO_C)
+    /* TLS 1.3 runs on PSA; idempotent */
+    (void)psa_crypto_init();
+#endif
+    const char *pers = "timps-tls-cli";
+    if (mbedtls_ctr_drbg_seed(&c->drbg, mbedtls_entropy_func, &c->entropy,
+                              (const unsigned char *)pers, strlen(pers)) != 0 ||
+        mbedtls_ssl_config_defaults(&c->conf, MBEDTLS_SSL_IS_CLIENT,
+                                    MBEDTLS_SSL_TRANSPORT_STREAM,
+                                    MBEDTLS_SSL_PRESET_DEFAULT) != 0)
+        goto fail;
+    mbedtls_ssl_conf_rng(&c->conf, mbedtls_ctr_drbg_random, &c->drbg);
+    if (verify) {
+        /* fail closed: a missing bundle is not a reason to trust anyone */
+        if (mbedtls_x509_crt_parse_file(&c->ca, ca_file) < 0 || !c->ca.raw.len) {
+            *ca_missing = 1;
+            goto fail;
+        }
+        mbedtls_ssl_conf_ca_chain(&c->conf, &c->ca, NULL);
+        mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    } else {
+        mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_NONE);
+    }
+    return c;
+fail:
+    ms_tls_cctx_free(c);
+    return NULL;
+}
+
+void ms_tls_cctx_free(ms_tls_cctx *c)
+{
+    if (!c) return;
+    mbedtls_ssl_config_free(&c->conf);
+    mbedtls_x509_crt_free(&c->ca);
+    mbedtls_ctr_drbg_free(&c->drbg);
+    mbedtls_entropy_free(&c->entropy);
+    free(c);
+}
+
+ms_tls_conn *ms_tls_connect(ms_tls_cctx *cc, int fd, const char *host,
+                            int timeout_ms, int *verify_failed)
+{
+    *verify_failed = 0;
+    ms_tls_conn *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    int fl = fcntl(fd, F_GETFL, 0);
+    mbedtls_ssl_init(&c->ssl);
+    mbedtls_net_init(&c->net);
+    c->net.fd = fd;
+    if (mbedtls_ssl_setup(&c->ssl, &cc->conf) != 0 ||
+        mbedtls_ssl_set_hostname(&c->ssl, host) != 0) goto fail;
+    mbedtls_ssl_set_bio(&c->ssl, &c->net, mbedtls_net_send, mbedtls_net_recv, NULL);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    int64_t deadline = ms_now_us() + (int64_t)timeout_ms * 1000;
+    int r;
+    while ((r = hs_step(&c->ssl)) != 0) {
+        if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
+                mbedtls_ssl_get_verify_result(&c->ssl) != 0)
+                *verify_failed = 1;
+            LOGD(MOD, "client handshake with %s failed (-0x%x)", host, -r);
+            goto fail;
+        }
+        int64_t left = deadline - ms_now_us();
+        if (left <= 0) goto fail;
+        struct pollfd p = { .fd = fd, .revents = 0,
+                            .events = (r == MBEDTLS_ERR_SSL_WANT_WRITE) ? POLLOUT : POLLIN };
+        int pr = poll(&p, 1, (int)(left / 1000) + 1);
+        if (pr < 0 && errno != EINTR) goto fail;
+    }
+    if (fl >= 0) fcntl(fd, F_SETFL, fl);
+    return c;
+fail:
+    if (fl >= 0) fcntl(fd, F_SETFL, fl);
+    mbedtls_ssl_free(&c->ssl);
+    free(c);
+    return NULL;
+}
+
+int ms_tls_cread(ms_tls_conn *c, void *buf, int len)
+{
+    int r = mbedtls_ssl_read(&c->ssl, (unsigned char *)buf, (size_t)len);
+    if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
+        return 0;
+#ifdef MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
+    if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) return 0;
+#endif
+    if (r == 0) return -1;
+    return r;
+}
+#endif /* USE_WEBTORRENT */
+
 #endif /* USE_TLS */

@@ -25,5 +25,22 @@ int          ms_tls_write(ms_tls_conn *c, const void *buf, int len);
 int          ms_tls_pending(ms_tls_conn *c);
 void         ms_tls_close(ms_tls_conn *c);
 
+#ifdef USE_WEBTORRENT
+/* Client side (WebTorrent tracker connections). One context holds the RNG and,
+ * with verify set, the parsed CA bundle; connections share it. */
+typedef struct ms_tls_cctx ms_tls_cctx;
+/* NULL on failure; *ca_missing = 1 when verify was asked for and the bundle
+ * could not be parsed (the caller then refuses to connect). */
+ms_tls_cctx *ms_tls_cctx_new(int verify, const char *ca_file, int *ca_missing);
+void         ms_tls_cctx_free(ms_tls_cctx *cc);
+/* Handshake on a connected socket, with SNI and (verify) the certificate and
+ * host name check. NULL on failure, *verify_failed = 1 when the certificate
+ * was the reason. The caller still owns fd. */
+ms_tls_conn *ms_tls_connect(ms_tls_cctx *cc, int fd, const char *host,
+                            int timeout_ms, int *verify_failed);
+/* ms_tls_read() for a client: a TLS 1.3 session ticket is not an error */
+int          ms_tls_cread(ms_tls_conn *c, void *buf, int len);
+#endif
+
 #endif /* USE_TLS */
 #endif
