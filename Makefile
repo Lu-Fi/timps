@@ -294,7 +294,7 @@ IMPLIBS ?= -l:libimp.a -l:libalog.a -l:libsysutils.a
 # against a distro/buildroot that only ships libfaac.so.
 FAACLIB ?= -l:libfaac.a
 
-.PHONY: all target sim clean strip test-auth test-clients test-config test-fmp4 test-fanqueue test-hub-pool test-hub-idr test-stun test-srtp test-daynight-sun test-daynight-read test-timelapse-prune test-record-ring test-fs-rot test-fs-ref test-libimp-check test-stopgate test-dn-replay test-hub-hold test-roi
+.PHONY: all target sim clean strip test-auth test-clients test-config test-fmp4 test-fanqueue test-hub-pool test-hub-idr test-stun test-srtp test-wt test-daynight-sun test-daynight-read test-timelapse-prune test-record-ring test-fs-rot test-fs-ref test-libimp-check test-stopgate test-dn-replay test-hub-hold test-roi
 
 all: target
 
@@ -532,6 +532,19 @@ test-srtp:
 	$(HOSTCC) $(CFLAGS) -DUSE_WEBRTC -Isrc -Isrc/webrtc $(SRTPTEST_SRC) \
 	  $(LDFLAGS) -o $(BIN)-srtptest
 	@python3 scripts/test_srtp.py ./$(BIN)-srtptest; rc=$$?; rm -f $(BIN)-srtptest; exit $$rc
+
+# Host-only test for the WebTorrent wire forms and the WebSocket client
+# (src/webtorrent/wt_proto.c, wt_ws.c). Same shape as test-stun: the C side
+# marshals hex, scripts/test_wt.py checks against hashlib/hmac/json, the
+# viewer's test/auth.js vector, raptor's key fold and a stdlib WebSocket server
+# on a loopback port. The daemon's SHA-256 is mbedTLS; the harness carries its
+# own, checked against hashlib first.
+WTTEST_SRC := scripts/test_wt.c src/webtorrent/wt_proto.c src/webtorrent/wt_ws.c \
+              src/sha1.c src/util.c src/log.c
+test-wt:
+	$(HOSTCC) $(CFLAGS) -DUSE_WEBTORRENT -Isrc $(WTTEST_SRC) \
+	  $(LDFLAGS) -lpthread -o $(BIN)-wttest
+	@python3 scripts/test_wt.py ./$(BIN)-wttest; rc=$$?; rm -f $(BIN)-wttest; exit $$rc
 
 # Host-only test for the libimp fit decision (src/hal/libimp_check.c) with an
 # injected symbol lookup: flavour mismatch, missing required name, exit codes;
