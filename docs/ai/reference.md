@@ -152,6 +152,7 @@ variable. **If a feature is compiled out, no config key can turn it on.**
 | `BR2_PACKAGE_TIMPS_TIMELAPSE` | `USE_TIMELAPSE` | y | Periodic JPEG timelapse (~4 KB). Off → `caps.timelapse.available=0`. |
 | `BR2_PACKAGE_TIMPS_TLS` | `USE_TLS` | y | HTTPS (`http.https`) + RTSPS (`rtsp.tls`) via mbedTLS. Selects `BR2_PACKAGE_MBEDTLS`. Off → `tls.available=0` in `GET /control` and TLS keys are inert. |
 | `BR2_PACKAGE_TIMPS_WEBRTC` | `USE_WEBRTC` | y | `POST /webrtc/whep`. **Depends on `TIMPS_TLS` and `TIMPS_CONTROL`**, selects `BR2_PACKAGE_MBEDTLS_DTLS_SRTP`. Off → `caps.webrtc` key is **absent** from `GET /control`. |
+| *(none yet; proposed `BR2_PACKAGE_TIMPS_WEBTORRENT`)* | `USE_WEBTORRENT` | n | **Unreleased, experimental.** Remote viewing through public WebTorrent trackers (§8a). Implies `USE_WEBRTC`. Off → `caps.webtorrent` **absent**. |
 | `BR2_PACKAGE_TIMPS_SRT` | `USE_SRT` | n | MPEG-TS over SRT (libsrt). Off → `srt.available=0`. |
 | `BR2_PACKAGE_TIMPS_STREAM_OPUS` | `USE_STREAM_OPUS` | n | `audio.codec = opus` for RTSP/RTP (links bare libopus, not opusfile). |
 | `BR2_PACKAGE_TIMPS_BACKCHANNEL` | `USE_BACKCHANNEL` | n | ONVIF audio backchannel (RTSP client → speaker), native `IMP_AO`. |
@@ -948,18 +949,20 @@ Answer template for "how do I get WebRTC on my camera":
    on `USE_WEBRTC` builds.
 3. **Check from outside:** `GET /control` → `caps.webrtc`. Absent = not built.
    `{"available":1,"enabled":2}` = ready.
-4. **Audio:** WHEP carries G.711 only. On the usual `audio.codec = aac` camera,
-   `audio.codec2 = pcmu` (the `USE_WEBRTC` default) runs a second independent
-   G.711u encode so WHEP gets audio while RTSP/fMP4/recording keep AAC. Without
-   it, the answer contains `m=audio 0` — a video-only session.
+4. **Audio:** WHEP carries G.711, and (unreleased) Opus when `audio.codec =
+   opus` in a `USE_STREAM_OPUS` build and the browser offers Opus. On the usual
+   `audio.codec = aac` camera, `audio.codec2 = pcmu` (the `USE_WEBRTC` default)
+   runs a second independent G.711u encode so WHEP gets audio while
+   RTSP/fMP4/recording keep AAC. Without it, the answer contains `m=audio 0` — a
+   video-only session.
 5. **Certificate:** the DTLS identity is the `http.tls_cert` / `http.tls_key`
    pair. `S95timps` makes sure a usable pair exists before `timpsd` starts.
 
 Known limits to state plainly:
 
-- **LAN or VPN only** — one host candidate, no STUN/TURN, no NAT traversal,
-  no IPv6, no trickle ICE.
-- No Opus, no AAC, no H.265 over WebRTC, and no transcoding.
+- **WHEP is LAN or VPN only** — one host candidate, no STUN/TURN, no NAT
+  traversal, no IPv6, no trickle ICE. From outside the LAN see §8a.
+- No AAC, no H.265 over WebRTC, and no transcoding. Opus only as above.
 - No NACK/retransmission, no FEC, no congestion control (only PLI/FIR).
 - **Firefox will not play it at the default `videoN.profile = 2` (High).**
   Firefox offers Baseline only and re-checks the answer's `profile-level-id`,
@@ -978,6 +981,47 @@ Known limits to state plainly:
 - Status codes the endpoint gives: `404` = not built, `503` =
   `webrtc.enabled=0` or all slots taken, `426` = plaintext POST on a
   TLS-capable port with `webrtc.enabled=1`, `405` = wrong method.
+
+### 8a. Remote viewing via WebTorrent trackers (unreleased, experimental)
+
+What it is: the camera side of the thingino viewer page
+(viewer.thingino.com), wire-compatible with raptor's `rwd`. Camera and viewer
+meet in a room on public WebTorrent trackers; the tracker relays the signed
+SDP offer and answer, the media then goes directly camera <-> browser over the
+WebRTC path above. Reference: `docs/ai/config-keys.md` §18a.
+
+1. **Build:** `USE_WEBTORRENT=1` (implies `USE_WEBRTC`). There is no thingino
+   Kconfig symbol yet. Needs `/etc/ssl/certs/ca-certificates.crt` in the image
+   unless `webtorrent.tls_verify = 0`.
+2. **Runtime:** WebRTC running (`webrtc.enabled`, DTLS certificate), then
+   `POST /control {"webtorrent":{"enabled":1}}` (live). The first enable
+   generates and saves a share key.
+3. **Link:** `POST /control {"webtorrent":{"action":"share"}}` →
+   `{"key":..,"url":..}`. Revoke with `{"action":"rotate"}`. The link key is
+   `<4-char prefix>_<webtorrent.share_key>`, as raptor derives it.
+4. **Check:** `GET /control` → `webtorrent.state`, `webtorrent.trackers[]`,
+   `webtorrent.counters`; troubleshooting §4.3a.
+
+State plainly:
+
+- **The link is the only access control.** Whoever has it can watch while the
+  feature is on.
+- The trackers are third-party servers: they see the camera's public IP, the
+  room hash and the SDP (local and public IPs). The STUN server (default
+  Google) sees the public IP. They cannot derive the key or forge an offer.
+- No TURN: a symmetric NAT (some mobile networks, CGNAT) can prevent the
+  direct path; nothing relays media.
+- Audio is G.711 from `audio.codec2 = pcmu` (the WebRTC default), no libopus
+  needed. The relayed offer is stripped to Opus, so the answer uses the static
+  PT 0/8, which the browser's full offer contains (raptor does the same).
+  Without a G.711 source: Opus if built, else video only. No talk-back.
+- Differences from raptor `rwd` c807eae (wire format unchanged): both default
+  trackers at once, WebSocket keepalive and re-announce, a fresh STUN query per
+  viewer, repeated hole-punch checks, a persisted key, rotation that re-joins
+  at once, no key in the log, `max_sessions` without evicting LAN viewers, and
+  binary ids with a `0x00` byte handled (see the accuracy note in §12).
+- Untested on cameras, public trackers and mobile networks so far; tested on
+  a host build against a local tracker (`make test-wt`, `make test-wt-e2e`).
 
 ---
 
@@ -1492,6 +1536,15 @@ There is also a QA harness in the repo:
 ---
 
 ## 12. Accuracy notes for the assistant
+
+- **WebTorrent ids with a `0x00` byte.** `info_hash`, `peer_id` and `offer_id`
+  are 20-byte binary strings; a `0x00` byte travels as `\u0000`. timps carries
+  it (tested in `make test-wt`). Read from raptor c807eae's source, not tested
+  there: raptor builds these ids as C strings, so a `0x00` cuts them short. If
+  that holds, about 7.5 % of share keys (a `0x00` in the first 20 hash bytes)
+  put a raptor camera in another room than the viewer, and about 7.5 % of
+  viewer offers are refused as a bad `offer_id`. Do not quote this as fact
+  about raptor without a test there.
 
 - **`webrtc.enabled` default is `2`** on `USE_WEBRTC` builds (set in
   `src/config.c`). Some older help text in the Buildroot `Config.in` still says

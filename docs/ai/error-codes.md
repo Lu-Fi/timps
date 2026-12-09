@@ -1,9 +1,10 @@
 # timps `/control` error codes
 
-**Applies to timps v1.13.5.** All of it is
-**since v1.10.1**; older builds have no `errors` object, no
+**Applies to timps v1.13.5 plus the unreleased WebTorrent codes (6xx).** All
+of it is **since v1.10.1**; older builds have no `errors` object, no
 `rotation_state` and no `caps.err_v`. 1.11.0 to 1.13.5 add no code (`caps.err_v`
-stays `1`); 1.12.0 retires 208.
+stays `1`); 1.12.0 retires 208. **Unreleased:** 601..607 (WebTorrent), `caps.err_v`
+= `2` on every build.
 
 Source: `src/err_codes.h` (the numbers), `src/control.c` (where a POST
 reports them), `src/hal/fs_rot_env.h` (the rotation envelopes). The OpenIMP
@@ -19,7 +20,8 @@ OpenIMP. The WebUI text for each code is in thingino-firmware
 | --- | --- | --- |
 | `POST /control` reply | `"errors":{"video1.rotation":204,"image.bogus":102}` | One entry per key that was refused, not applied, or will not take effect at the next start. **Present only when there is at least one entry**; a clean POST has no `errors` key at all. `errors_truncated: true` = the object overran its 512-byte buffer (the other lists keep their own counts). |
 | `GET /control` → `video.<N>.rotation_state` | int | `0` = the stream runs as configured at the **last start** (also when it is not rotated). Anything else = the `2xx` code why it runs **unrotated** although `videoN.rotation` asks for 90/270. Always present since v1.12.1 (like `eff_width`); up to v1.12.0 only in `USE_ROTATE` builds. Its companion `video.<N>.rotate_path` (**since v1.11.0**, `off`/`hw`/`band`; `sw` only from timps ≤ 1.11.1) says how a running stream is rotated, not why. |
-| `GET /control` → `caps.err_v` | int | Version of this table, currently `1`. A client that meets a code it has no text for, or an `err_v` above the one it knows, should show the number. |
+| `GET /control` → `webtorrent.error`, `webtorrent.trackers[].last_error` | int | `USE_WEBTORRENT` builds only. `0` = fine, else a `6xx` code below: `error` for the feature as a whole, `last_error` per tracker connection (kept until the next success). |
+| `GET /control` → `caps.err_v` | int | Version of this table, currently `2` (`1` up to v1.13.5). A client that meets a code it has no text for, or an `err_v` above the one it knows, should show the number. |
 
 `errors` sits next to `rejected`, `ignored`, `unsupported` and
 `deferred_keys`; it does not change any count or the HTTP status. The status
@@ -51,9 +53,18 @@ unrelated `bitrate` change does not repeat it.
 | 207 | `ERR_ROT_REFUSED` | libimp refused the rotation at start (only in `rotation_state`): T31 `SetChnRotate` failed, or an OpenIMP refused the geometry (T1x `6857610`, `0c02f45`, `636b6ac` refuse every 90/270). Until v1.12.0 also a failed T23 `IMP_Encoder_YuvInit`. | Read the `video<N>:` WARN line in `logread`; try a smaller, aligned sub-stream geometry; on T1x upgrade OpenIMP. |
 | 208 | `ERR_ROT_SMALL` | Unused since v1.12.0 (was: the removed T23 software rotate, source height below 256). The number stays reserved. | — |
 
+| 601 | `ERR_WT_NO_WEBRTC` | `webtorrent.enabled = 1` but WebRTC is not available: `webrtc.enabled = 0`, no DTLS certificate, or `http.enabled = 0`. Also in a POST reply as `"webtorrent.enabled":601`. | Fix WebRTC (`webrtc.*` needs a restart). |
+| 602 | `ERR_WT_TRACKER` | Tracker unreachable: DNS, TCP, TLS handshake, WebSocket upgrade, a URL that does not parse, or 75 s without any frame. | Outbound 443, DNS; the other tracker usually still works. |
+| 603 | `ERR_WT_TLS_VERIFY` | The tracker certificate did not verify (chain or host name). | Camera clock (NTP), CA bundle, proxy. `webtorrent.tls_verify = 0` as a last resort. |
+| 604 | `ERR_WT_CA_MISSING` | `tls_verify = 1` and `/etc/ssl/certs/ca-certificates.crt` cannot be read: the connection is refused, not made unverified. | Image with the CA bundle. |
+| 605 | `ERR_WT_STUN` | `webtorrent.stun_server` does not resolve, or the last offer's STUN query got no answer (3 x 300 ms): that answer had no srflx candidate, so a viewer behind NAT cannot connect. Counted in `webtorrent.counters.stun_fail`. Cleared by the next successful query. | Outbound UDP to the STUN server, or another server. |
+| 606 | `ERR_WT_KEY` | `webtorrent.share_key` is not 8..26 printable characters (feature `error`), or a share/rotate action found no usable key (POST reply, `"webtorrent.share_key":606`). | Set a valid key or rotate. |
+| 607 | `ERR_WT_REFUSED` | The tracker answered with a `failure reason`. | The reason is in the log. |
+
 Reserved, no codes yet: **3xx** FrontCrop (`image.fcrop_*`, see
 `caps.fcrop.state`), **4xx** encoder ROI (see `caps.roi.rejected`), **5xx**
-sensor. Codes are never renumbered; a new code bumps `caps.err_v`.
+sensor. **6xx** is WebTorrent (above). Codes are never renumbered; a new code
+bumps `caps.err_v`.
 
 ## Example
 

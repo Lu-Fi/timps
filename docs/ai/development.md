@@ -32,9 +32,17 @@ whenever the SoC has both (state per SoC: `docs/wiki/Platform-SDK-Support.md`).
 
 - `make sim` and the host tests: `make test-config`, `test-auth`,
   `test-http-sim`, `test-fmp4`, `test-hub-*`, `test-srtp`, `test-stun`,
+  `test-wt` (WebTorrent wire forms + WebSocket client),
   `test-roi`, `test-fs-rot`, `test-libimp-check`, `test-daynight-*`,
   `test-dn-replay` (day/night replay corpus; timing-sensitive on a busy host,
   rerun a failing family alone before believing it).
+- WebTorrent end to end on loopback: `make test-wt-e2e MBEDTLS_INC=...
+  MBEDTLS_LIB=...` builds a sim with WebRTC + WebTorrent against a host
+  mbedTLS 3.x (with `MBEDTLS_THREADING_C` and `MBEDTLS_SSL_DTLS_SRTP`; the
+  source in a thingino output's `build/mbedtls-*` builds with cmake) and plays
+  the viewer page against `scripts/wt_test_tracker.py`. Signalling, STUN and
+  ICE only, no DTLS/media. `scripts/wt_test_tracker.py --port 8000` alone is a
+  local tracker for a LAN test with a copy of the viewer page.
 - `scripts/check-config-keys.sh` after adding or renaming a key,
   `scripts/check-weak-imports.sh` after adding an OpenIMP marker.
 - Size: report the `timpsd` size before/after for every feature

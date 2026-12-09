@@ -254,6 +254,45 @@ http.tls_key    = /etc/ssl/private/timps.key
                                           # 503 once every port in it is taken.
 # webrtc.channel  = 0                     # which video stream to send
 
+# ---- Remote viewing via WebTorrent trackers (USE_WEBTORRENT builds) ----
+# EXPERIMENTAL, off by default. Lets the viewer page at viewer.thingino.com
+# play this camera from outside the LAN without port forwarding, the same way
+# raptor's rwd does (same protocol, same link format). The camera keeps
+# outbound wss:// connections to public WebTorrent trackers (third-party
+# servers) and announces a room derived from the share key; a viewer's signed
+# WebRTC offer is relayed by the tracker, the camera answers it signed, and
+# the media then goes directly camera <-> browser (DTLS-SRTP, as WHEP).
+# What others see: the trackers see the camera's public IP, the room hash and
+# the SDP (local and public IPs); the STUN server sees the public IP. Neither
+# can derive the key or forge an offer (HMAC). The link is the ONLY access
+# control: whoever has it can watch while this is on. Revoke = rotate:
+#   curl -X POST http://127.0.0.1:8880/control -d '{"webtorrent":{"action":"rotate"}}'
+# The link: {"webtorrent":{"action":"share"}} returns {"key":..,"url":..}.
+# Needs webrtc.enabled and the DTLS cert above. No TURN: a viewer behind a
+# symmetric NAT (some mobile networks) may not connect. Video is H264; audio
+# is G.711 from audio.codec2 = pcmu (or a pcmu/pcma audio.codec), no libopus
+# needed: the viewer relays an offer stripped to Opus, but its browser holds
+# the full offer with PCMU/PCMA, so the answer uses the static PT 0/8 (as
+# raptor). Without a G.711 source: Opus if built with USE_STREAM_OPUS and
+# audio.codec = opus, else video-only. No talk-back.
+# All keys except share_key apply live through POST /control.
+# webtorrent.enabled      = 0
+# webtorrent.tracker      = wss://tracker.openwebtorrent.com,wss://tracker.webtorrent.dev
+                                          # comma list, max 3; the viewer uses
+                                          # the first that answers, so keep both
+# webtorrent.stun_server  = stun.l.google.com
+# webtorrent.stun_port    = 19302
+# webtorrent.tls_verify   = 1             # 0 = no tracker certificate check
+                                          # (needs /etc/ssl/certs/ca-certificates.crt
+                                          # when 1)
+# webtorrent.share_key    =               # 8..26 printable chars; empty =
+                                          # generated once when enabled and
+                                          # written here. Never shown by GET
+                                          # /control or logged. The link key is
+                                          # "<4-char prefix>_<share_key>", as raptor.
+# webtorrent.viewer_url   = https://viewer.thingino.com/share.html
+# webtorrent.max_sessions = 2             # of the 4 WebRTC slots; LAN WHEP keeps the rest
+
 # ---- SRT output (USE_SRT builds, libsrt) ----
 # MPEG-TS over SRT. Default mode is listener: ffplay srt://<ip>:9000
 # mode=caller dials out instead (camera behind NAT / unreliable uplink) and
