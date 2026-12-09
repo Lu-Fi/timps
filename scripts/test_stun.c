@@ -43,5 +43,37 @@ int main(int argc, char **argv)
         printf("%d %s %d\n", ok, ok ? rq.username : "-", ok ? rq.use_candidate : 0);
         return ok ? 0 : 2;
     }
+#ifdef USE_WEBTORRENT
+    /* req <txid> [<user> <prio> <tiebreak hex>]: a Binding Request (ICE check
+     * signed with pwd when a user is given) */
+    if (!strcmp(argv[1], "req")) {
+        uint8_t txid[12], tb[8], out[512];
+        hex2bin(argv[2], txid, 12);
+        int n;
+        if (argc > 3) {
+            hex2bin(argv[5], tb, 8);
+            n = stun_build_request(out, sizeof out, txid, argv[3], pwd,
+                                   (uint32_t)strtoul(argv[4], NULL, 10), tb);
+        } else {
+            n = stun_build_request(out, sizeof out, txid, NULL, NULL, 0, NULL);
+        }
+        if (n < 0) { fprintf(stderr, "build failed\n"); return 1; }
+        for (int i = 0; i < n; i++) printf("%02x", out[i]);
+        printf("\n");
+        return 0;
+    }
+    /* success <msg hex> <txid hex>: "1 ip port" or "0" */
+    if (!strcmp(argv[1], "success")) {
+        uint8_t msg[1500], txid[12];
+        int n = hex2bin(argv[2], msg, sizeof msg);
+        hex2bin(argv[3], txid, 12);
+        struct sockaddr_in m;
+        if (!stun_parse_success(msg, n, txid, &m)) { printf("0\n"); return 2; }
+        char ip[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &m.sin_addr, ip, sizeof ip);
+        printf("1 %s %u\n", ip, ntohs(m.sin_port));
+        return 0;
+    }
+#endif
     return 1;
 }

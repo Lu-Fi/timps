@@ -518,7 +518,7 @@ test-hub-hold:
 # of each must be rejected). No hardware, no daemon; exit code is the result.
 STUNTEST_SRC := scripts/test_stun.c src/webrtc/stun.c src/sha1.c
 test-stun:
-	$(HOSTCC) $(CFLAGS) -DUSE_WEBRTC -Isrc -Isrc/webrtc $(STUNTEST_SRC) \
+	$(HOSTCC) $(CFLAGS) -DUSE_WEBRTC -DUSE_WEBTORRENT -Isrc -Isrc/webrtc $(STUNTEST_SRC) \
 	  $(LDFLAGS) -o $(BIN)-stuntest
 	@python3 scripts/test_stun.py ./$(BIN)-stuntest; rc=$$?; rm -f $(BIN)-stuntest; exit $$rc
 

@@ -37,5 +37,20 @@ int stun_parse_request(const uint8_t *p, int len, const char *pwd,
 int stun_build_response(uint8_t *out, int cap, const uint8_t txid[12],
                         const struct sockaddr_in *peer, const char *pwd);
 
+#ifdef USE_WEBTORRENT
+/* Client side, for the WebTorrent path: a srflx query and the hole punch.
+ * Binding Request; with user/pwd an ICE check (USERNAME, ICE-CONTROLLED with
+ * the tiebreaker, PRIORITY, MESSAGE-INTEGRITY, FINGERPRINT), without them a
+ * bare request to a STUN server. Returns the length, or -1. */
+int stun_build_request(uint8_t *out, int cap, const uint8_t txid[12],
+                       const char *user, const char *pwd, uint32_t prio,
+                       const uint8_t tiebreak[8]);
+/* 1 = a Binding Success Response to txid carrying an IPv4 (XOR-)MAPPED-
+ * ADDRESS, stored in *mapped; 0 otherwise. Not authenticated: only used for
+ * the answer to our own query to the STUN server. */
+int stun_parse_success(const uint8_t *p, int len, const uint8_t txid[12],
+                       struct sockaddr_in *mapped);
+#endif
+
 #endif /* USE_WEBRTC */
 #endif

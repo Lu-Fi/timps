@@ -9,10 +9,13 @@
 #define STUN_BINDING 0x0001
 #define STUN_SUCCESS 0x0101
 
+#define A_MAPPED        0x0001
 #define A_USERNAME      0x0006
 #define A_INTEGRITY     0x0008
 #define A_XOR_MAPPED    0x0020
+#define A_PRIORITY      0x0024
 #define A_USE_CANDIDATE 0x0025
+#define A_ICE_CONTROLLED 0x8029
 #define A_FINGERPRINT   0x8028
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
@@ -193,5 +196,79 @@ int stun_build_response(uint8_t *out, int cap, const uint8_t txid[12],
     wr16(out + 2, (uint16_t)(n - 20));
     return n;
 }
+
+#ifdef USE_WEBTORRENT
+int stun_build_request(uint8_t *out, int cap, const uint8_t txid[12],
+                       const char *user, const char *pwd, uint32_t prio,
+                       const uint8_t tiebreak[8])
+{
+    int ul = user ? (int)strlen(user) : 0;
+    if (ul > 255 || cap < (user ? 20 + 4 + ((ul + 3) & ~3) + 12 + 8 + 24 + 8 : 20))
+        return -1;
+    wr16(out, STUN_BINDING);
+    wr16(out + 2, 0);
+    wr32(out + 4, STUN_MAGIC);
+    memcpy(out + 8, txid, 12);
+    int n = 20;
+    if (!user) return n;
+
+    wr16(out + n, A_USERNAME); wr16(out + n + 2, (uint16_t)ul);
+    memcpy(out + n + 4, user, (size_t)ul);
+    n += 4 + ul;
+    while (n & 3) out[n++] = 0;
+    wr16(out + n, A_ICE_CONTROLLED); wr16(out + n + 2, 8);
+    memcpy(out + n + 4, tiebreak, 8);
+    n += 12;
+    wr16(out + n, A_PRIORITY); wr16(out + n + 2, 4);
+    wr32(out + n + 4, prio);
+    n += 8;
+
+    uint8_t hdr[20];
+    memcpy(hdr, out, 20);
+    wr16(hdr + 2, (uint16_t)(n - 20 + 24));
+    wr16(out + n, A_INTEGRITY); wr16(out + n + 2, 20);
+    hmac_sha1_2((const uint8_t *)pwd, (int)strlen(pwd),
+                hdr, 20, out + 20, n - 20, out + n + 4);
+    n += 24;
+
+    memcpy(hdr, out, 20);
+    wr16(hdr + 2, (uint16_t)(n - 20 + 8));
+    wr16(out + n, A_FINGERPRINT); wr16(out + n + 2, 4);
+    wr32(out + n + 4, crc32_2(hdr, 20, out + 20, n - 20) ^ 0x5354554Eu);
+    n += 8;
+
+    wr16(out + 2, (uint16_t)(n - 20));
+    return n;
+}
+
+int stun_parse_success(const uint8_t *p, int len, const uint8_t txid[12],
+                       struct sockaddr_in *mapped)
+{
+    if (!stun_is_stun(p, len) || rd16(p) != STUN_SUCCESS ||
+        memcmp(p + 8, txid, 12)) return 0;
+    len = rd16(p + 2) + 20;
+    int got = 0, off = 20;
+    while (off + 4 <= len) {
+        int type = rd16(p + off), alen = rd16(p + off + 2);
+        const uint8_t *v = p + off + 4;
+        if (off + 4 + alen > len) return 0;
+        /* IPv4 only; XOR-MAPPED-ADDRESS wins over the legacy MAPPED-ADDRESS */
+        if ((type == A_XOR_MAPPED || (type == A_MAPPED && got != 2)) &&
+            alen >= 8 && v[1] == 1) {
+            uint16_t port = rd16(v + 2);
+            uint32_t a = ((uint32_t)v[4] << 24) | ((uint32_t)v[5] << 16) |
+                         ((uint32_t)v[6] << 8) | v[7];
+            if (type == A_XOR_MAPPED) { port ^= (uint16_t)(STUN_MAGIC >> 16); a ^= STUN_MAGIC; }
+            memset(mapped, 0, sizeof *mapped);
+            mapped->sin_family = AF_INET;
+            mapped->sin_port = htons(port);
+            mapped->sin_addr.s_addr = htonl(a);
+            got = (type == A_XOR_MAPPED) ? 2 : 1;
+        }
+        off = (off + 4 + alen + 3) & ~3;
+    }
+    return got != 0;
+}
+#endif /* USE_WEBTORRENT */
 
 #endif /* USE_WEBRTC */
