@@ -137,7 +137,7 @@ if [ -n "$RSIM" ] && [ -x "$RSIM" ]; then
     for _ in $(seq 50); do curl -s -o /dev/null $L && break; sleep 0.1; done
     jget() { python3 -c "import json,sys; j=json.load(sys.stdin); print($1)"; }
     perr() { curl -s --max-time 5 -X POST "$L" -d "$1" | jget "j.get('errors',{}).get('$2','-')"; }
-    expect "caps.err_v"                      1   "$(curl -s $L | jget "j['caps']['err_v']")"
+    expect "caps.err_v"                      2   "$(curl -s $L | jget "j['caps']['err_v']")"
     expect "boot: 640x360 refused, state"    203 "$(curl -s $L | jget "j['video']['1']['rotation_state']")"
     expect "boot: unrotated stream, state"   0   "$(curl -s $L | jget "j['video']['0']['rotation_state']")"
     expect "boot: refused stream, path"      off "$(curl -s $L | jget "j['video']['1']['rotate_path']")"
