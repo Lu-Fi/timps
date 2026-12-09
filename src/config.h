@@ -490,6 +490,21 @@ typedef struct {
     char     passphrase[64];        /* optional AES passphrase ("" = none) */
 } ms_srt_cfg;
 
+#ifdef USE_WEBTORRENT
+/* webtorrent.*: remote viewing through public WebTorrent trackers (wt.c).
+ * Key names as in raptor.conf [webtorrent]. */
+typedef struct {
+    int      enabled;
+    char     tracker[192];          /* wss:// URLs, comma separated, max 3 */
+    char     stun_server[128];
+    int      stun_port;
+    int      tls_verify;
+    char     share_key[32];         /* secret: never in GET or logs */
+    char     viewer_url[160];
+    int      max_sessions;          /* of the WebRTC slots, for remote viewers */
+} ms_wt_cfg;
+#endif
+
 typedef struct {
     /* general */
     int            loglevel;
@@ -574,6 +589,9 @@ typedef struct {
     int            webrtc_port;         /* UDP media port, 0 = ephemeral */
     int            webrtc_port_max;     /* top of the media port range, 0 = port + slots - 1 */
     int            webrtc_channel;      /* video stream to stream (0..MS_MAX_VSTREAM-1) */
+#endif
+#ifdef USE_WEBTORRENT
+    ms_wt_cfg      webtorrent;
 #endif
 
     ms_vstream_cfg video[MS_MAX_VSTREAM];
@@ -749,5 +767,8 @@ const cfg_field *cfg_fields_general(int *n);
 const cfg_field *cfg_fields_video(int *n);     /* one videoN stream */
 const cfg_field *cfg_fields_privacy(int *n);   /* one privacy region */
 const cfg_field *cfg_fields_roi(int *n);       /* one encoder ROI region */
+#ifdef USE_WEBTORRENT
+const cfg_field *cfg_fields_webtorrent(int *n);
+#endif
 
 #endif

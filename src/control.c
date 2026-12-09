@@ -34,6 +34,9 @@
 #include "timelapse.h"
 #include "srt.h"           /* ms_srt_stats for the srt.* status block */
 #include "webrtc/webrtc.h" /* webrtc_available() for caps.webrtc */
+#ifdef USE_WEBTORRENT
+#include "webtorrent/wt.h"
+#endif
 #include "persist_gate.h"
 #include "hang_wd.h"
 #include <signal.h>
@@ -952,6 +955,9 @@ int control_apply_json(const char *json, ctrl_result *res)
                res->defer[0] = 0; res->defer_full = 1;
                res->ign[0] = 0; res->ign_full = 1; res->uns[0] = 0; res->uns_n = 0;
                res->err[0] = 0; res->err_full = 1; res->err_n = 0; }
+#ifdef USE_WEBTORRENT
+    if (res) res->wt[0] = 0;
+#endif
     if (!json || !json[0]) return -1;
     /* Not a JSON object at all - the hand-rolled scanner would simply find
      * nothing and the old code answered 200 to it. Say so instead. Unbalanced
@@ -1095,6 +1101,57 @@ int control_apply_json(const char *json, ctrl_result *res)
         ign_scan(&sc, "testpattern", sb, se, NULL, 0,
                  "mode obj_size obj_contrast obj_speed obj_cell_x obj_cell_y ae_hold awb_hold");
     }
+
+#ifdef USE_WEBTORRENT
+    /* webtorrent: the F_CTRL keys apply live (wt_tick() re-reads them);
+     * "action":"share" returns key + link, "rotate" also replaces the key.
+     * The key is written to the file at once, not through the rate-limited
+     * persist: a revoked link must not come back after a power cut. It never
+     * reaches the echo, the change list, /events or the log. */
+    sb = find_obj(jb, je, "webtorrent", &se);
+    if (sb){
+        int nwt; const cfg_field *wt_tbl = cfg_fields_webtorrent(&nwt);
+        apply_ctrl_fields(&sc, ch, "webtorrent", sb, se, wt_tbl, nwt);
+        if (get_val(sb, se, "action", v, sizeof v)){
+            int rot = !strcmp(v,"rotate");
+            if (rot || !strcmp(v,"share")){
+                char nk[32];
+                config_str_lock();
+                int have = g_cfg.webtorrent.share_key[0] != 0;
+                config_str_unlock();
+                int ok = 1;
+                if (rot || !have){
+                    ok = wt_new_key(nk) == 0;
+                    if (ok){
+                        const char *k[1] = { "webtorrent.share_key" }, *kv[1] = { nk };
+                        config_str_lock();
+                        memcpy(g_cfg.webtorrent.share_key, nk, sizeof nk);
+                        config_str_unlock();
+                        if (!g_cfg_path || !g_cfg_path[0] ||
+                            config_write_keys(g_cfg_path, k, kv, 1) != 0)
+                            sc.nopersist++;
+                        memset(nk, 0, sizeof nk);
+                        sc.chg++;
+                        LOGI(MOD,"webtorrent: share key %s", rot ? "rotated" : "generated");
+                    }
+                    wt_tick();
+                }
+                if (ok && res && wt_share_json(res->wt, sizeof res->wt) < 0) ok = 0;
+                if (ok) sc.acc++;
+                else { sc.rej++; err_add(&sc, "webtorrent.share_key", ERR_WT_KEY); }
+            } else {
+                sc.rej++;
+                err_add(&sc, "webtorrent.action", ERR_VALUE_INVALID);
+            }
+        }
+        ign_scan(&sc, "webtorrent", sb, se, wt_tbl, nwt, "action");
+        config_str_lock();
+        int wen = g_cfg.webtorrent.enabled;
+        config_str_unlock();
+        if (wen && !webrtc_available()) err_add(&sc, "webtorrent.enabled", ERR_WT_NO_WEBRTC);
+        wt_tick();   /* now, not at the next main-loop second */
+    }
+#endif
 
     {   /* general: only F_CTRL fields are reachable, which today means
          * debug_modules alone - loglevel stays file-only. Live matters here:
@@ -1943,6 +2000,13 @@ static int get_json(char *buf, size_t cap)
             webrtc_available(), wen);
     }
 #endif
+#ifdef USE_WEBTORRENT
+    /* absent on a USE_WEBTORRENT=0 build, like caps.webrtc */
+    {
+        int _n = wt_caps_json(o<cap?buf+o:buf, o<cap?cap-o:0);
+        if (_n>0) o += (size_t)_n;
+    }
+#endif
     /* general.fs_keepalive: "keepalive" is what start() resolved (1 = every
      * video framesource held enabled until stop), "cfg" the raw -1/0/1 */
     APP("\"framesource\":{\"keepalive\":%d,\"cfg\":%d},",
@@ -2409,6 +2473,13 @@ static int get_json(char *buf, size_t cap)
 #else
     APP(",\"tls\":{\"available\":0}");
 #endif
+#ifdef USE_WEBTORRENT
+    {   /* status + the live-settable keys; never the share key */
+        APP(",");
+        int _n = wt_status_json(o<cap?buf+o:buf, o<cap?cap-o:0);
+        if (_n>0) o += (size_t)_n;
+    }
+#endif
     {   /* held last WARN/ERROR per module (log.c): the 64 KB syslog ring
          * recycles within hours, so the one line that explains a dead
          * recording / frozen stream / desynced day-night is usually gone by
@@ -2465,6 +2536,9 @@ int control_fields_json(char *buf, size_t cap)
     SECFIELDS("privacy",   cfg_fields_privacy);
     SECFIELDS("roi",       cfg_fields_roi);
     SECFIELDS("general",   cfg_fields_general);
+#ifdef USE_WEBTORRENT
+    SECFIELDS("webtorrent", cfg_fields_webtorrent);
+#endif
     #undef SECFIELDS
     /* drop the trailing comma left by the last SECFIELDS() - only when the
      * document wasn't already truncated (o<=cap), same guard style as the

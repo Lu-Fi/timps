@@ -165,6 +165,10 @@ typedef struct {
      * JSON object body; err_n counts entries even when err_full is 0. */
     char err[CTRL_ERR_CAP];
     int  err_full, err_n;
+#ifdef USE_WEBTORRENT
+    /* {"key":..,"url":..} after {"webtorrent":{"action":"share"|"rotate"}} */
+    char wt[384];
+#endif
 } ctrl_result;
 
 /* Returns 0 if the body was a JSON object, -1 if it was not parseable at all,

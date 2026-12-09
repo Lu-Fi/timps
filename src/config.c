@@ -340,6 +340,19 @@ void config_defaults(ms_config *c)
     c->webrtc_enabled=2; c->webrtc_port=0; c->webrtc_port_max=0;
     c->webrtc_channel=0;
 #endif
+#ifdef USE_WEBTORRENT
+    c->webtorrent.enabled=0;
+    copystr(c->webtorrent.tracker,
+            "wss://tracker.openwebtorrent.com,wss://tracker.webtorrent.dev",
+            sizeof c->webtorrent.tracker);
+    copystr(c->webtorrent.stun_server,"stun.l.google.com",sizeof c->webtorrent.stun_server);
+    c->webtorrent.stun_port=19302;
+    c->webtorrent.tls_verify=1;
+    c->webtorrent.share_key[0]=0;
+    copystr(c->webtorrent.viewer_url,"https://viewer.thingino.com/share.html",
+            sizeof c->webtorrent.viewer_url);
+    c->webtorrent.max_sessions=2;
+#endif
     /* optional SRT output (USE_SRT builds): off by default */
     c->srt.enabled=0; c->srt.port=9000; c->srt.channel=0; c->srt.latency_ms=120;
     copystr(c->srt.mode,"listener",sizeof c->srt.mode);
@@ -978,6 +991,26 @@ static const cfg_field webrtc_fields[] = {
     F("channel",  0, webrtc_channel,  T_INT,  0, 0,MS_MAX_VSTREAM-1),
 };
 #endif
+#ifdef USE_WEBTORRENT
+#undef TT
+#define TT ms_wt_cfg
+/* Live through POST /control (wt.c re-reads them each second), except
+ * share_key: file or {"webtorrent":{"action":"rotate"}} only, and F_NOGET so
+ * no GET, echo or change list ever carries it. */
+static const cfg_field webtorrent_fields[] = {
+    F ("enabled",      0, enabled,      T_BOOL, F_CTRL, 0,0),
+    FS("tracker",      0, tracker,      F_CTRL),
+    FS("stun_server",  0, stun_server,  F_CTRL),
+    F ("stun_port",    0, stun_port,    T_INT,  F_CTRL, 1,65535),
+    /* 0 = no certificate check of the tracker: a downgrade, so F_SECVAL */
+    F ("tls_verify",   0, tls_verify,   T_BOOL, F_CTRL|F_SECVAL, 0,0),
+    FS("share_key",    0, share_key,    F_NOGET),
+    FS("viewer_url",   0, viewer_url,   F_CTRL),
+    F ("max_sessions", 0, max_sessions, T_INT,  F_CTRL, 1,4),
+};
+#undef TT
+#define TT ms_config
+#endif
 /* /events SSE push stream (startup settings, like the http.token* keys
  * deliberately not settable via /control) */
 static const cfg_field events_fields[] = {
@@ -1323,6 +1356,9 @@ static const cfg_section g_sections[] = {
 #ifdef USE_WEBRTC
     SEC("webrtc.",    1, 0,                             webrtc_fields),
 #endif
+#ifdef USE_WEBTORRENT
+    SEC("webtorrent.", 0, offsetof(ms_config,webtorrent), webtorrent_fields),
+#endif
     SEC("osd.",       0, offsetof(ms_config,osd),       osd_fields),
     SEC("motion.",    0, offsetof(ms_config,motion),    motion_fields),
     SEC("record.",    0, offsetof(ms_config,record),    record_fields),
@@ -1401,6 +1437,14 @@ static void secval_warn(const cfg_field *f, const char *val, int eff)
     if (pbool(val) || poff(val)) return;            /* understood as on/off */
     if (pint_exact(val,&n) && n>=f->lo && n<=f->hi) return;  /* real number */
     const char *pfx = field_prefix(f);
+#ifdef USE_WEBTORRENT
+    if (!strcmp(f->name,"tls_verify")){
+        LOGW(MOD,"%s%s = '%s' is not a valid value and was read as %d - that is "
+                 "NO certificate check. Valid: 0 or 1 (false/true)",
+             pfx, f->name, val, eff);
+        return;
+    }
+#endif
     LOGW(MOD,"%s%s = '%s' is not a valid value and was read as %d - that is "
              "PLAINTEXT, no TLS. Valid: %s",
          pfx, f->name, val, eff,
@@ -2458,3 +2502,6 @@ const cfg_field *cfg_fields_general(int *n)   { *n = NF(general_fields);   retur
 const cfg_field *cfg_fields_video(int *n)     { *n = NF(video_fields);     return video_fields; }
 const cfg_field *cfg_fields_privacy(int *n)   { *n = NF(privacy_fields);   return privacy_fields; }
 const cfg_field *cfg_fields_roi(int *n)       { *n = NF(roi_fields);       return roi_fields; }
+#ifdef USE_WEBTORRENT
+const cfg_field *cfg_fields_webtorrent(int *n) { *n = NF(webtorrent_fields); return webtorrent_fields; }
+#endif

@@ -54,6 +54,12 @@ USE_WEBRTC    ?= 0          # 1 = optional WHEP endpoint at /webrtc/whep: ICE-li
                             #     Implies USE_TLS (the DTLS/crypto machinery) and USE_CONTROL
                             #     (the route reuses the ?token= auth path).
                             #     Gated at runtime by webrtc.enabled in timps.conf (default 0).
+USE_WEBTORRENT ?= 0         # 1 = remote viewing through public WebTorrent trackers (wss://),
+                            #     wire-compatible with raptor's rwd and viewer.thingino.com:
+                            #     TLS + WebSocket client, signed SDP relay, STUN srflx + hole
+                            #     punch. Implies USE_WEBRTC. Needs the CA bundle at
+                            #     /etc/ssl/certs/ca-certificates.crt unless tls_verify=0.
+                            #     Gated at runtime by webtorrent.enabled (default 0).
 USE_PLAY      ?= 0          # 1 = /run/timps/audio_out play-FIFO queue (system sounds via native IMP_AO); WAV + raw PCM16
 USE_PLAY_OPUS ?= 0          # 1 = also decode Ogg-Opus in the play queue (needs opusfile); implies USE_PLAY
 OPUSLIB       ?= -lopusfile -lopus -logg  # link flags for opusfile (USE_PLAY_OPUS)
@@ -208,6 +214,10 @@ endif
 # control endpoint (the WHEP route rides the ?token= unlock and the CORS
 # reflection that are only compiled under USE_CONTROL - a browser fetch() has
 # no other credential to offer a camera that has one configured).
+# USE_WEBTORRENT is a WebRTC answerer with a different signalling path
+ifeq ($(USE_WEBTORRENT),1)
+override USE_WEBRTC  := 1
+endif
 ifeq ($(USE_WEBRTC),1)
 override USE_TLS     := 1
 override USE_CONTROL := 1
@@ -234,6 +244,7 @@ TARGET_ALLSRC := $(TARGET_SRC) $(if $(filter 1,$(USE_TLS)),src/tls.c) \
                  $(if $(filter 1,$(USE_BACKCHANNEL)),src/rtsp/backchannel.c) \
                  $(if $(filter 1,$(USE_BC_WS)),src/ws.c src/sha1.c src/rtsp/talk_ws.c) \
                  $(if $(filter 1,$(USE_WEBRTC)),$(WEBRTC_SHA1) src/webrtc/stun.c src/webrtc/srtp.c src/webrtc/dtls.c src/webrtc/webrtc.c) \
+                 $(if $(filter 1,$(USE_WEBTORRENT)),src/webtorrent/wt.c src/webtorrent/wt_ws.c src/webtorrent/wt_proto.c) \
                  $(if $(filter 1,$(USE_AUDIO_OUT)),src/rtsp/speaker.c src/codec/resample.c)
 TARGET_OBJS   := $(notdir $(TARGET_ALLSRC:.c=.o))
 
@@ -313,6 +324,7 @@ target:
 	  $(if $(filter 1,$(USE_BC_AAC)),-DUSE_BC_AAC $(if $(HELIX_INC),-I$(HELIX_INC))) \
 	  $(if $(filter 1,$(USE_BC_WS)),-DUSE_BC_WS) \
 	  $(if $(filter 1,$(USE_WEBRTC)),-DUSE_WEBRTC) \
+	  $(if $(filter 1,$(USE_WEBTORRENT)),-DUSE_WEBTORRENT) \
 	  $(if $(filter 1,$(USE_PLAY)),-DUSE_PLAY) \
 	  $(if $(filter 1,$(USE_PLAY_OPUS)),-DUSE_PLAY_OPUS $(if $(OPUS_INC),-I$(OPUS_INC) -I$(OPUS_INC)/opus)) \
 	  $(if $(filter 1,$(USE_STREAM_OPUS)),-DUSE_STREAM_OPUS $(if $(OPUS_INC),-I$(OPUS_INC))) \
@@ -326,7 +338,7 @@ target:
 	  $(if $(filter 1,$(USE_PLAY_OPUS)),$(OPUSLIB)) \
 	  $(if $(filter 1,$(USE_STREAM_OPUS)),$(OPUS_ENC_LIB)) $(LIBS) -o $(BIN)
 	@rm -f $(TARGET_OBJS)
-	@echo "built $(BIN) for $(PLATFORM) (USE_FAAC=$(USE_FAAC) USE_OPENIMP=$(USE_OPENIMP) USE_CONTROL=$(USE_CONTROL) USE_DAYNIGHT=$(USE_DAYNIGHT) USE_RECORD=$(USE_RECORD) USE_TIMELAPSE=$(USE_TIMELAPSE) USE_TLS=$(USE_TLS) USE_SRT=$(USE_SRT) USE_BACKCHANNEL=$(USE_BACKCHANNEL) USE_BC_AAC=$(USE_BC_AAC) USE_BC_WS=$(USE_BC_WS) USE_WEBRTC=$(USE_WEBRTC) USE_PLAY=$(USE_PLAY) USE_PLAY_OPUS=$(USE_PLAY_OPUS) USE_STREAM_OPUS=$(USE_STREAM_OPUS) USE_OSD_HINTING=$(USE_OSD_HINTING) USE_TRACE=$(USE_TRACE) USE_LTO=$(USE_LTO))"
+	@echo "built $(BIN) for $(PLATFORM) (USE_FAAC=$(USE_FAAC) USE_OPENIMP=$(USE_OPENIMP) USE_CONTROL=$(USE_CONTROL) USE_DAYNIGHT=$(USE_DAYNIGHT) USE_RECORD=$(USE_RECORD) USE_TIMELAPSE=$(USE_TIMELAPSE) USE_TLS=$(USE_TLS) USE_SRT=$(USE_SRT) USE_BACKCHANNEL=$(USE_BACKCHANNEL) USE_BC_AAC=$(USE_BC_AAC) USE_BC_WS=$(USE_BC_WS) USE_WEBRTC=$(USE_WEBRTC) USE_WEBTORRENT=$(USE_WEBTORRENT) USE_PLAY=$(USE_PLAY) USE_PLAY_OPUS=$(USE_PLAY_OPUS) USE_STREAM_OPUS=$(USE_STREAM_OPUS) USE_OSD_HINTING=$(USE_OSD_HINTING) USE_TRACE=$(USE_TRACE) USE_LTO=$(USE_LTO))"
 
 sim:
 	$(HOSTCC) $(CFLAGS) $(LTO_FLAGS) -DMS_VERSION='"$(VERSION)"' $(if $(filter 1,$(USE_CONTROL)),-DUSE_CONTROL) \

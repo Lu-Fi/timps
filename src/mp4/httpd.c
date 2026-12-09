@@ -2395,8 +2395,13 @@ static void *conn_thread(void *arg)
                      * typo used to answer 200 accepted:1 and drop the typo
                      * silently; only an ALL-unknown body was visible, as 422.
                      * Same overflow contract as applied/deferred_keys. */
+#ifdef USE_WEBTORRENT
+                    char rb[sizeof cr.echo + sizeof cr.defer + sizeof cr.ign +
+                            sizeof cr.uns + sizeof cr.err + sizeof cr.wt + 512];
+#else
                     char rb[sizeof cr.echo + sizeof cr.defer + sizeof cr.ign +
                             sizeof cr.uns + sizeof cr.err + 512];
+#endif
                     int rn = snprintf(rb, sizeof rb,
                         "{\"ok\":%s,\"accepted\":%d,\"changed\":%d,"
                         "\"rejected\":%d,\"not_persisted\":%d,\"pending\":%d,"
@@ -2423,6 +2428,12 @@ static void *conn_thread(void *arg)
                         (prc==0 && !cr.echo_full) ? ",\"truncated\":true" : "",
                         reason ? ",\"reason\":\"" : "", reason ? reason : "",
                         reason ? "\"" : "");
+#ifdef USE_WEBTORRENT
+                    /* share/rotate: key + link, only to this authorized caller */
+                    if (prc == 0 && cr.wt[0] && rn > 0 && rn < (int)sizeof rb)
+                        rn += snprintf(rb + rn - 1, sizeof rb - (size_t)rn + 1,
+                                       ",\"webtorrent\":%s}", cr.wt) - 1;
+#endif
                     if (rn < 0 || rn >= (int)sizeof rb) {
                         LOGW(MOD,"/control reply too large (%d)", rn);
                         st = "500 Internal Server Error";

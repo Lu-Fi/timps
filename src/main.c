@@ -12,6 +12,9 @@
 #ifdef USE_WEBRTC
 #include "webrtc/webrtc.h"
 #endif
+#ifdef USE_WEBTORRENT
+#include "webtorrent/wt.h"
+#endif
 #include "record.h"
 #include "timelapse.h"
 #include "srt.h"
@@ -812,6 +815,9 @@ int main(int argc, char **argv)
      * cert-less build just leaves the endpoint answering 404 */
     if (http) webrtc_start(&g_cfg);
 #endif
+#ifdef USE_WEBTORRENT
+    wt_start();
+#endif
 #ifdef USE_DAYNIGHT
     daynight_start();
 #endif
@@ -854,9 +860,15 @@ int main(int argc, char **argv)
 #ifdef USE_DAYNIGHT
         daynight_check_alive();
 #endif
+#ifdef USE_WEBTORRENT
+        wt_tick();
+#endif
     }
 
     LOGI(MOD,"shutting down");
+#ifdef USE_WEBTORRENT
+    wt_stop();      /* before webrtc_stop(): an offer may be in webrtc.c */
+#endif
     /* first: finalising the open segment is the one step that loses data
      * if the shutdown alarm cuts it */
     record_stop();
