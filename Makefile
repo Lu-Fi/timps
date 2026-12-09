@@ -571,9 +571,10 @@ sim-wt:
 	  SIM_CFLAGS="-DUSE_TLS -DUSE_WEBRTC -DUSE_WEBTORRENT -I$(MBEDTLS_INC) $(SIM_CFLAGS)" \
 	  SIM_LIBS="-L$(MBEDTLS_LIB) -lmbedtls -lmbedx509 -lmbedcrypto"
 test-wt-e2e: sim-wt
-	@python3 scripts/test_wt_e2e.py ./$(BIN)-sim
+	@python3 scripts/test_wt_e2e.py ./$(BIN)-sim --audio=g711
+	@python3 scripts/test_wt_e2e.py ./$(BIN)-sim --audio=none
 	$(MAKE) sim-wt BIN=$(BIN)-opus SIM_CFLAGS="-DUSE_STREAM_OPUS $(SIM_CFLAGS)"
-	@python3 scripts/test_wt_e2e.py ./$(BIN)-opus-sim --opus; rc=$$?; rm -f $(BIN)-opus-sim; exit $$rc
+	@python3 scripts/test_wt_e2e.py ./$(BIN)-opus-sim --audio=opus; rc=$$?; rm -f $(BIN)-opus-sim; exit $$rc
 
 # Host-only test for the libimp fit decision (src/hal/libimp_check.c) with an
 # injected symbol lookup: flavour mismatch, missing required name, exit codes;

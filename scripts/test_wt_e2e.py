@@ -9,10 +9,15 @@ check of our own, replay/auth/cap refusals, share and rotate through
 /control, the TLS verify switch and that the key never reaches the log or a
 GET. No DTLS/media (that needs a browser). Loopback only.
 
-usage: scripts/test_wt_e2e.py <timpsd-sim built with WebRTC + WebTorrent> [--opus]
-  --opus: the sim also has USE_STREAM_OPUS; audio.codec = opus is set and the
-  answer must carry Opus (the sim only labels its audio source, so this checks
-  the negotiation, not Opus packets)
+usage: scripts/test_wt_e2e.py <timpsd-sim built with WebRTC + WebTorrent> [--audio=MODE]
+  MODE g711 (default): audio.codec = aac + audio.codec2 = pcmu; the relayed
+       offer lists Opus only (as share.js strips it), the answer must carry
+       PCMU with the static PT 0; an offer listing PCMU under PT 96 gets 96.
+  MODE none: no G.711 source, no Opus build: audio answered with port 0.
+  MODE opus: sim built with USE_STREAM_OPUS, audio.codec = opus, no codec2:
+       the answer carries Opus.
+  The sim only labels its audio sources, so this checks the negotiation, not
+  audio packets.
   e.g. make test-wt-e2e MBEDTLS_INC=<mbedTLS 3.x include> MBEDTLS_LIB=<its lib dir>
 Needs openssl and ffmpeg (libx264) on the host."""
 import hashlib, hmac, json, os, re, shutil, signal, socket, ssl, struct, subprocess
@@ -22,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wt_test_tracker import Tracker, ws_frame, ws_read, GUID  # noqa: E402
 
 SIM = os.path.abspath(sys.argv[1])
-OPUS = "--opus" in sys.argv[2:]
+AUDIO = ([a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--audio=")] or ["g711"])[0]
 HTTP = 18890
 MAGIC = 0x2112A442
 FAIL = []
@@ -223,9 +228,8 @@ def main():
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=15",
                     "-t", "4", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-profile:v", "baseline",
                     "-g", "15", "-bsf:v", "h264_mp4toannexb", "-f", "h264", vid], check=True)
-    if OPUS:
-        with open(d + "/a.bin", "wb") as f:
-            f.write(os.urandom(4096))
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000",
+                    "-t", "4", "-ac", "1", "-c:a", "aac", "-f", "adts", d + "/a.aac"], check=True)
     tr = Tracker(0, cert, keyf, interval=60)
     stun = FakeStun()
     cfg_key = "viewerkey-123"
@@ -241,8 +245,9 @@ def main():
                 "webtorrent.tls_verify = 0\nwebtorrent.stun_server = 127.0.0.1\n"
                 "webtorrent.stun_port = %d\nwebtorrent.share_key = %s\nwebtorrent.max_sessions = 1\n"
                 % (HTTP, cert, keyf, vid, vid, tr.port, stun.port, cfg_key))
-        f.write("audio.enabled = 1\naudio.codec = opus\nsim.audio = %s/a.bin\n" % d if OPUS
-                else "audio.enabled = 0\n")
+        f.write("audio.enabled = 1\naudio.samplerate = 16000\nsim.audio = %s/a.aac\n"
+                "audio.codec = %s\naudio.codec2 = %s\n"
+                % (d, "opus" if AUDIO == "opus" else "aac", "pcmu" if AUDIO == "g711" else "none"))
     logf = open(d + "/sim.log", "w")
     sim = subprocess.Popen([SIM, "-c", conf], stdout=logf, stderr=subprocess.STDOUT, cwd=d)
     print("sim pid %d, dir %s" % (sim.pid, d))
@@ -329,12 +334,18 @@ def run(tr, stun, conf, cfg_key):
           re.search(r"a=candidate:1 1 udp 2130706431 127\.0\.0\.1 \d+ typ host", rest) is not None and
           re.search(r"a=candidate:2 1 udp 1694498815 203\.0\.113\.5 \d+ typ srflx raddr 127\.0\.0\.1 rport \d+", rest) is not None,
           rest)
-    if OPUS:
+    amsec = rest[rest.find("m=audio"):]
+    if AUDIO == "g711":
+        check("answer: Opus-only relayed offer -> PCMU, static PT 0, from codec2, sendonly, bundled",
+              re.search(r"m=audio [1-9]\d* UDP/TLS/RTP/SAVPF 0\r\n", amsec) is not None and
+              "a=rtpmap:0 PCMU/8000" in amsec and "a=mid:1" in amsec and "a=sendonly" in amsec and
+              "a=group:BUNDLE 0 1" in rest and "opus" not in amsec, amsec)
+    elif AUDIO == "opus":
         check("answer: Opus audio, sendonly, bundled",
               re.search(r"m=audio [1-9]\d* UDP/TLS/RTP/SAVPF 111", rest) is not None and
               "a=rtpmap:111 opus/48000/2" in rest and "a=group:BUNDLE 0 1" in rest, rest)
     else:
-        check("answer: no Opus source -> audio port 0", re.search(r"m=audio 0 ", rest) is not None)
+        check("answer: no G.711 source, no Opus -> audio port 0", re.search(r"m=audio 0 ", rest) is not None)
     check("answer: no talk button (share.js /a=(sendrecv|recvonly)/)", not re.search(r"a=(sendrecv|recvonly)", asdp))
     check("answer: under 2 KB (%d bytes)" % len(asdp), len(asdp) < 2048)
     camport = int(re.search(r"m=video (\d+)", rest).group(1))
@@ -408,7 +419,7 @@ def run(tr, stun, conf, cfg_key):
     check("GET: counters", c.get("bad_auth") == 2 and c.get("replay") == 1 and c.get("full") == 1 and
           c.get("answered") == 1 and c.get("stun_fail") == 0, c)
     check("GET: srflx_last, sessions, audio", w.get("srflx_last", "").startswith("203.0.113.5:") and
-          w.get("sessions") == 1 and w.get("audio") == ("opus" if OPUS else "none"), w)
+          w.get("sessions") == 1 and w.get("audio") == {"g711": "pcmu"}.get(AUDIO, AUDIO), w)
     check("GET: no share key", key not in body and cfg_key not in body and "share_key" not in body)
 
     r = control({"webtorrent": {"action": "share"}})
@@ -431,9 +442,15 @@ def run(tr, stun, conf, cfg_key):
     v.announce(nih, signed(key, oid3, sdp, 0), oid3)
     check("rotate: offer with the old key refused", v.answer(oid3, 2) is None)
     oid4 = new_oid()
-    v.announce(nih, signed(nkey, oid4, sdp, 0), oid4)
+    sdp96 = sdp.replace("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n", "m=audio 9 UDP/TLS/RTP/SAVPF 111 96\r\n") \
+               .replace("a=rtpmap:111 opus/48000/2\r\n", "a=rtpmap:111 opus/48000/2\r\na=rtpmap:96 PCMU/8000\r\n")
+    v.announce(nih, signed(nkey, oid4, sdp96, 0), oid4)
     m4 = v.answer(oid4, 8)
-    check("rotate: offer with the new key answered", m4 is not None and answer_ok(nkey, oid4, m4["answer"]["sdp"]))
+    a4 = (answer_ok(nkey, oid4, m4["answer"]["sdp"]) or "") if m4 else ""
+    check("rotate: offer with the new key answered", bool(a4))
+    if AUDIO == "g711":
+        check("answer: PCMU offered under PT 96 -> PT 96", re.search(r"m=audio [1-9]\d* UDP/TLS/RTP/SAVPF 96\r\n", a4)
+              is not None and "a=rtpmap:96 PCMU/8000" in a4, a4[a4.find("m=audio"):])
 
     r = control({"webtorrent": {"tls_verify": 1}})
     w = wait(lambda: (lambda w: w if w.get("trackers") and w["trackers"][0].get("last_error") in (603, 604)
