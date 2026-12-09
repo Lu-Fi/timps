@@ -348,6 +348,12 @@ static int sim_start(const ms_config *cfg)
          * it on failure is the whole fix here. */
         if (ms_thread_create(&g_aud.thr,MS_STACK_STREAM,aud_thread,&g_aud)!=0)
             g_aud.run=0;
+        /* audio.codec2 = pcmu: advertise the second G.711 source like
+         * hal_ingenic, so WebRTC answer negotiation runs on the host too (no
+         * packets are published on it) */
+        if (g_aud.run && cfg->audio.codec2==MS_AC_PCMU &&
+            cfg->audio.codec!=MS_AC_PCMU && cfg->audio.codec!=MS_AC_PCMA)
+            hub_set_audio2_params(MS_AC_PCMU,8000,1);
     }
     if (cfg->jpeg.enabled && cfg->sim_jpeg[0])
         jpg_start(cfg->sim_jpeg, HUB_JPEG_SRC, cfg->jpeg.fps);

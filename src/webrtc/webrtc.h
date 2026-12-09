@@ -56,12 +56,16 @@ typedef struct {
 #define WRTC_NO_H264 415
 #define WRTC_FULL    429
 /* Same answer as webrtc_whep() plus a srflx candidate (STUN query on the
- * session socket) and hole-punch checks to the offer's candidates. */
+ * session socket) and hole-punch checks to the offer's candidates. Audio:
+ * G.711 with the offer's PT, or the static PT 0/8 when the relayed offer lists
+ * none (the viewer strips its relayed copy); Opus only without G.711. */
 int  webrtc_answer_remote(const char *offer, const char *local_ip, wrtc_remote *rm,
                           char *ans, int anscap, char *sid, int sidcap);
 int  webrtc_remote_sessions(void);
-/* 1 when an answer now would carry audio for a WebTorrent viewer (Opus) */
-int  webrtc_remote_audio(void);
+/* What a remote answer now carries as audio: "pcmu"/"pcma" (audio.codec or
+ * audio.codec2), else "opus" (audio.codec = opus, USE_STREAM_OPUS), else
+ * "none". */
+const char *webrtc_remote_audio(void);
 #endif
 
 #endif /* USE_WEBRTC */

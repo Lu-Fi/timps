@@ -1058,14 +1058,8 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
          * which exists precisely because AAC cannot ride this transport. */
         if (!hub_get_audio(&acodec, &arate, &ach)) acodec = MS_AC_NONE;
 #ifdef USE_STREAM_OPUS
-        /* audio.codec = opus goes out as is (the WebTorrent viewer page
-         * offers nothing else); otherwise codec2's G.711 as before */
-        if (acodec == MS_AC_OPUS && strstr(am->proto, "SAVP") &&
-            bundle_has(&off, vm->mid) && bundle_has(&off, am->mid))
-            apt = pick_opus_pt(am);
-        if (apt < 0)
+        int pcodec = acodec;
 #endif
-        {
         if (acodec != MS_AC_PCMU && acodec != MS_AC_PCMA) {
             if (hub_get_audio2(&acodec, &arate, &ach)) asrc = HUB_AUDIO_SRC2;
             else acodec = MS_AC_NONE;
@@ -1074,7 +1068,25 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
             strstr(am->proto, "SAVP") &&
             bundle_has(&off, vm->mid) && bundle_has(&off, am->mid))
             apt = pick_g711_pt(am, acodec);
+#ifdef USE_WEBTORRENT
+        /* The viewer page strips the copy it relays to Opus only, but its
+         * browser holds the full offer, where PCMU (0) and PCMA (8) are
+         * mandatory: the static payload type is valid there (raptor does
+         * the same). */
+        if (rm && apt < 0 && (acodec == MS_AC_PCMU || acodec == MS_AC_PCMA) &&
+            strstr(am->proto, "SAVP") &&
+            bundle_has(&off, vm->mid) && bundle_has(&off, am->mid))
+            apt = acodec == MS_AC_PCMA ? 8 : 0;
+#endif
+#ifdef USE_STREAM_OPUS
+        /* without a G.711 match: audio.codec = opus as is */
+        if (apt < 0 && pcodec == MS_AC_OPUS && strstr(am->proto, "SAVP") &&
+            bundle_has(&off, vm->mid) && bundle_has(&off, am->mid) &&
+            (apt = pick_opus_pt(am)) >= 0) {
+            acodec = MS_AC_OPUS;
+            asrc = HUB_AUDIO_SRC;
         }
+#endif
         if (apt >= 0) am->accept = 1;
         else LOGI(MOD, "audio m-section answered with port 0 (hub codec %d, "
                        "no matching G.711 payload type in one BUNDLE)", acodec);
@@ -1357,14 +1369,17 @@ int webrtc_remote_sessions(void)
     return n;
 }
 
-int webrtc_remote_audio(void)
+const char *webrtc_remote_audio(void)
 {
+    int ac = MS_AC_NONE, a2 = MS_AC_NONE, r, ch;
+    if (!hub_get_audio(&ac, &r, &ch)) ac = MS_AC_NONE;
+    if (ac == MS_AC_PCMU || ac == MS_AC_PCMA) return ac == MS_AC_PCMA ? "pcma" : "pcmu";
+    if (hub_get_audio2(&a2, &r, &ch) && (a2 == MS_AC_PCMU || a2 == MS_AC_PCMA))
+        return a2 == MS_AC_PCMA ? "pcma" : "pcmu";
 #ifdef USE_STREAM_OPUS
-    int ac = MS_AC_NONE, r, ch;
-    return hub_get_audio(&ac, &r, &ch) && ac == MS_AC_OPUS;
-#else
-    return 0;
+    if (ac == MS_AC_OPUS) return "opus";
 #endif
+    return "none";
 }
 #endif
 

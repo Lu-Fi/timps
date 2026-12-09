@@ -353,8 +353,11 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     int rc = ans ? webrtc_answer_remote(sdp, lip, &rm, ans, WT_ANS_CAP - 96, sid, sizeof sid)
                  : 503;
     pthread_mutex_lock(&g_wt.mx);
-    if (rm.srflx_ok == 0) g_wt.n.stun_fail++;
-    if (rm.srflx_ok == 1) memcpy(g_wt.srflx_last, rm.srflx, sizeof g_wt.srflx_last);
+    if (rm.srflx_ok == 0) { g_wt.n.stun_fail++; t->last_err = ERR_WT_STUN; }
+    if (rm.srflx_ok == 1) {
+        memcpy(g_wt.srflx_last, rm.srflx, sizeof g_wt.srflx_last);
+        if (t->last_err == ERR_WT_STUN) t->last_err = 0;
+    }
     if (rc == WRTC_FULL) g_wt.n.full++;
     else if (rc == WRTC_NO_H264) g_wt.n.no_h264++;
     else if (rc != 201) g_wt.n.failed++;
@@ -499,7 +502,7 @@ static int trk_session(wt_trk *t)
     if (!have_stun) LOGW(MOD, "STUN server %s:%d does not resolve", sh, sport);
 
     if (send_announce(&ws, ih, pid, "started")) { why = "announce not sent"; goto done; }
-    trk_set(t, TS_ANNOUNCED, 0);
+    trk_set(t, TS_ANNOUNCED, have_stun ? 0 : ERR_WT_STUN);
     LOGI(MOD, "announced on %s", host);
     t->quiet = 0;
     t->interval = WT_ANNOUNCE_DEF_S;
@@ -522,7 +525,11 @@ static int trk_session(wt_trk *t)
             if (send_announce(&ws, ih, pid, "started")) break;
             last_ann = now;
         }
-        if (s != sgen) { sgen = s; have_stun = stun_resolve(sh, sport, &stun); }
+        if (s != sgen) {
+            sgen = s;
+            have_stun = stun_resolve(sh, sport, &stun);
+            trk_set(t, TS_ANNOUNCED, have_stun ? 0 : ERR_WT_STUN);
+        }
         if (now - last_ann >= (int64_t)t->interval * 1000000) {
             if (send_announce(&ws, ih, pid, "started")) break;
             last_ann = now;
@@ -808,7 +815,8 @@ int wt_status_json(char *buf, size_t cap)
     ms_json_esc(c.tracker, jt, sizeof jt);
     ms_json_esc(c.stun_server, js, sizeof js);
     ms_json_esc(c.viewer_url, jv, sizeof jv);
-    int sessions = webrtc_remote_sessions(), audio = webrtc_remote_audio();
+    int sessions = webrtc_remote_sessions();
+    const char *audio = webrtc_remote_audio();
     size_t o = 0;
 #define WAPP(...) do { int _n = snprintf(buf + (o < cap ? o : cap), o < cap ? cap - o : 0, \
                                          __VA_ARGS__); if (_n > 0) o += (size_t)_n; } while (0)
@@ -819,7 +827,7 @@ int wt_status_json(char *buf, size_t cap)
          "\"srflx_last\":\"%s\",\"trackers\":[",
          c.enabled, !c.enabled ? "off" : g_wt.state_err ? "error" : "on", g_wt.state_err,
          jt, js, c.stun_port, c.tls_verify, jv, c.max_sessions, sessions,
-         audio ? "opus" : "none", g_wt.srflx_last);
+         audio, g_wt.srflx_last);
     int first = 1;
     int64_t now = ms_now_us();
     for (int i = 0; i < WT_SLOTS; i++) {
