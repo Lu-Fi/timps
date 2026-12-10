@@ -14,7 +14,7 @@ the code goes out of its way to get right.
 | MJPEG | 8880 (`/stream.mjpeg`, `/mjpeg`) | `multipart/x-mixed-replace` | MJPEG (piggyback or dedicated `jpeg.*` channel) | n/a | same as HTTP | same as HTTP |
 | Snapshot | 8880 (`/snapshot.jpg`) | single JPEG response | MJPEG | n/a | same as HTTP | same as HTTP |
 | SRT | 9000 | MPEG-TS over SRT, listener (default) or caller (`srt.mode`) | H.264/H.265 (PID `0x100`) | AAC only (PID `0x101`; video-only fallback for G.711) | `srt.streamid` (access) + `srt.passphrase` (AES) | SRT's own encryption |
-| WebTorrent share link (experimental, `USE_WEBTORRENT`) | none inbound; outbound `wss://` to public trackers | WebRTC (ICE-lite, DTLS-SRTP over UDP), signalling relayed by the trackers | H.264 only | PCMU (`audio.codec2`), or Opus in a `USE_STREAM_OPUS` build | the share key in the link | tracker `wss://` (certificate checked), media DTLS-SRTP |
+| WebTorrent share link (`USE_WEBTORRENT`) | none inbound; outbound `wss://` to public trackers | WebRTC (ICE-lite, DTLS-SRTP over UDP), signalling relayed by the trackers | H.264 only | PCMU (`audio.codec2`), or Opus in a `USE_STREAM_OPUS` build | the share key in the link | tracker `wss://` (certificate checked), media DTLS-SRTP |
 
 ## RTSP (`src/rtsp/rtsp.c` + `src/rtsp/rtp.c`)
 
@@ -307,9 +307,9 @@ Playing back a listener-mode camera:
 ffplay srt://<ip>:9000
 ```
 
-## Remote viewing (WebTorrent share link, experimental)
+## Remote viewing (WebTorrent share link)
 
-**Since v1.14.0, experimental.** Watching a camera from outside the LAN
+**Since v1.14.0.** Watching a camera from outside the LAN
 without port forwarding, through a share link that opens
 `https://viewer.thingino.com/share.html` in a browser. The protocol, the
 room and the link format are those of raptor's `rwd`, which is the reference
@@ -360,7 +360,7 @@ hole-punch checks to the viewer's candidates.
   remote viewers and makes the old link stop working at once.
   `webtorrent.enabled = 0` also closes the remote viewers. Status:
   `GET /control` -> `webtorrent` (see
-  [HTTP /control API](HTTP-Control-API.md#remote-viewing-webtorrent-since-v1140-experimental)).
+  [HTTP /control API](HTTP-Control-API.md#remote-viewing-webtorrent-since-v1140)).
 
 **Privacy and security, plainly**
 

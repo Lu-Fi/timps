@@ -35,7 +35,7 @@ is the place to start.
   **experimental**, off by default) — the camera meets the
   viewer.thingino.com page on public WebTorrent trackers and sends the media
   directly over WebRTC; same links as raptor. No TURN relay, IPv4 only. See
-  [Streaming Protocols](Streaming-Protocols.md#remote-viewing-webtorrent-share-link-experimental).
+  [Streaming Protocols](Streaming-Protocols.md#remote-viewing-webtorrent-share-link).
 - **On-demand encoding** — a stream's encoder only runs while at least one
   client is subscribed; idle streams cost ~0% CPU. The FrameSources stay
   running from start to stop by default since v1.12.0 (before: open-stack
@@ -80,7 +80,7 @@ availability) and links to the deeper `docs/sdk-feature-gaps.md` and
 | [Building](Building.md) | `make sim`, cross-compiling for a real camera, every `USE_*` build flag, and the thingino-firmware packaging integration |
 | [Configuration Reference](Configuration-Reference.md) | Every `timps.conf` key, grouped by section, with type/default/range and live-vs-restart-only classification |
 | [HTTP /control API Reference](HTTP-Control-API.md) | The `/control` GET/POST JSON API, authentication, the `caps` capability object, and the `/events` SSE stream |
-| [Streaming Protocols](Streaming-Protocols.md) | RTSP, HTTP fMP4, MJPEG, snapshot, SRT and the experimental WebTorrent share link — ports, transports, codecs, and client-compatibility notes |
+| [Streaming Protocols](Streaming-Protocols.md) | RTSP, HTTP fMP4, MJPEG, snapshot, SRT and the WebTorrent share link — ports, transports, codecs, and client-compatibility notes |
 | [Motion Detection](Motion-Detection.md) | The IVS grid model, sensitivity mapping, the `on_motion` hook, and the motion grid on rotated streams |
 | [Recording & Timelapse](Recording-Timelapse.md) | Continuous/motion-triggered SD recording with pre/post-roll, segment rotation, and periodic JPEG timelapse capture |
 | [Rate Control and Bandwidth: T23 vs T31](Rate-Control-Bandwidth.md) | Why the classic and new-generation encoder rate controllers use such different bandwidth for the same settings — a rate target vs. scene-content-adaptive quality |

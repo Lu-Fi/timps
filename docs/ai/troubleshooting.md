@@ -83,7 +83,7 @@ For the meaning of a pasted log line use §12; do not repeat it here.
 | "RTSP won't connect" / VLC error | [§4.1 RTSP](#41-rtsp) |
 | "Browser preview black / stalls" | [§4.2 HTTP](#42-http-fmp4-mjpeg-snapshot-sse) |
 | "WebRTC stays black / never connects" | [§4.3 WebRTC/WHEP](#43-webrtc--whep) |
-| "viewer.thingino.com / share link does not connect" (WebTorrent) | [§4.3a Remote viewing](#43a-remote-viewing-via-webtorrent-trackers-experimental) |
+| "viewer.thingino.com / share link does not connect" (WebTorrent) | [§4.3a Remote viewing](#43a-remote-viewing-via-webtorrent-trackers) |
 | "SRT player gets nothing" | [§4.4 SRT](#44-srt) |
 | "No audio" (anywhere) | [§6 Audio](#6-audio-and-backchannel) |
 | "Talk-back / two-way audio doesn't work" | [§6 Audio](#6-audio-and-backchannel) |
@@ -1650,7 +1650,7 @@ The remaining audio share is Chrome's NetEq buffer (~120-150 ms) for the
 both halves leave back-to-back and NetEq treats that as a burst. So: for the
 lowest latency, leave audio off or play it on a wired/built-in output.
 
-### 4.3a Remote viewing via WebTorrent trackers (experimental)
+### 4.3a Remote viewing via WebTorrent trackers
 
 `src/webtorrent/`, build flag `USE_WEBTORRENT` (thingino Kconfig
 `BR2_PACKAGE_TIMPS_WEBTORRENT`, default n), runtime switch `webtorrent.enabled` (default `0`). Same protocol as

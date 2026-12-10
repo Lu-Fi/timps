@@ -255,7 +255,7 @@ http.tls_key    = /etc/ssl/private/timps.key
 # webrtc.channel  = 0                     # which video stream to send
 
 # ---- Remote viewing via WebTorrent trackers (USE_WEBTORRENT builds) ----
-# EXPERIMENTAL, off by default. Lets the viewer page at viewer.thingino.com
+# Off by default. Lets the viewer page at viewer.thingino.com
 # play this camera from outside the LAN without port forwarding, the same way
 # raptor's rwd does (same protocol, same link format). The camera keeps
 # outbound wss:// connections to public WebTorrent trackers (third-party

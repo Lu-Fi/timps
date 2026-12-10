@@ -331,7 +331,7 @@ Audio over WHEP needs G.711 on the wire: either `audio.codec` is already
 second encode. With neither, the answer rejects the audio m-section
 (`m=audio 0 …`) and the session is video-only.
 
-## `webtorrent.*` — remote viewing via WebTorrent trackers (since v1.14.0, experimental)
+## `webtorrent.*` — remote viewing via WebTorrent trackers (since v1.14.0)
 
 Only in `USE_WEBTORRENT` builds (thingino `BR2_PACKAGE_TIMPS_WEBTORRENT`,
 default **n**; implies `USE_WEBRTC`); elsewhere the keys log `unknown key`.
@@ -341,7 +341,7 @@ running (`webrtc.enabled` not `0`, a DTLS certificate). While on, the camera
 keeps outbound `wss://` connections to the trackers (third-party servers; they
 see its public IP and the SDP) and asks the STUN server for its public
 address. **The link is the only access control.** What it does, how to use it
-and its limits: [Streaming Protocols](Streaming-Protocols.md#remote-viewing-webtorrent-share-link-experimental).
+and its limits: [Streaming Protocols](Streaming-Protocols.md#remote-viewing-webtorrent-share-link).
 
 | Key | Type | Default | Range | Live? | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -360,7 +360,7 @@ Actions, not keys: `POST /control {"webtorrent":{"action":"share"}}` returns
 `{"webtorrent":{"action":"rotate"}}` writes a new key at once, re-joins every
 tracker with it, closes the running remote sessions (LAN WHEP sessions stay)
 and returns the new link; the old link stops working. See
-[HTTP /control API](HTTP-Control-API.md#remote-viewing-webtorrent-since-v1140-experimental).
+[HTTP /control API](HTTP-Control-API.md#remote-viewing-webtorrent-since-v1140).
 
 ## `events.*` — Server-Sent-Events push stream
 

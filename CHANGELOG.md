@@ -6,6 +6,13 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- WebTorrent remote viewing is no longer labelled experimental (docs, wiki,
+  project page). Its test state is unchanged and stated in the docs: tested on a
+  T23 camera with the public trackers and a browser on the same network, not
+  yet from a mobile network.
+
 ## [1.14.0] - 2026-12-10
 
 ### Added

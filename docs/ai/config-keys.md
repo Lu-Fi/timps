@@ -1530,7 +1530,7 @@ through §18a.
 
 ## 18a. `webtorrent.*` (remote viewing via WebTorrent trackers)
 
-**Since v1.14.0, experimental.** Only in a `USE_WEBTORRENT` build (implies
+**Since v1.14.0.** Only in a `USE_WEBTORRENT` build (implies
 `USE_WEBRTC`; thingino Kconfig `BR2_PACKAGE_TIMPS_WEBTORRENT`, default n), otherwise the keys log `unknown
 key`. Off by default. Key names as raptor.conf `[webtorrent]`; the protocol,
 the room and the link format are raptor `rwd`'s, so viewer.thingino.com plays

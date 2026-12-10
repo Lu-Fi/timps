@@ -152,7 +152,7 @@ variable. **If a feature is compiled out, no config key can turn it on.**
 | `BR2_PACKAGE_TIMPS_TIMELAPSE` | `USE_TIMELAPSE` | y | Periodic JPEG timelapse (~4 KB). Off → `caps.timelapse.available=0`. |
 | `BR2_PACKAGE_TIMPS_TLS` | `USE_TLS` | y | HTTPS (`http.https`) + RTSPS (`rtsp.tls`) via mbedTLS. Selects `BR2_PACKAGE_MBEDTLS`. Off → `tls.available=0` in `GET /control` and TLS keys are inert. |
 | `BR2_PACKAGE_TIMPS_WEBRTC` | `USE_WEBRTC` | y | `POST /webrtc/whep`. **Depends on `TIMPS_TLS` and `TIMPS_CONTROL`**, selects `BR2_PACKAGE_MBEDTLS_DTLS_SRTP`. Off → `caps.webrtc` key is **absent** from `GET /control`. |
-| `BR2_PACKAGE_TIMPS_WEBTORRENT` | `USE_WEBTORRENT` | n | **Since v1.14.0, experimental.** Remote viewing through public WebTorrent trackers (§8a). Implies `USE_WEBRTC`. Off → `caps.webtorrent` **absent**. |
+| `BR2_PACKAGE_TIMPS_WEBTORRENT` | `USE_WEBTORRENT` | n | **Since v1.14.0.** Remote viewing through public WebTorrent trackers (§8a). Implies `USE_WEBRTC`. Off → `caps.webtorrent` **absent**. |
 | `BR2_PACKAGE_TIMPS_SRT` | `USE_SRT` | n | MPEG-TS over SRT (libsrt). Off → `srt.available=0`. |
 | `BR2_PACKAGE_TIMPS_STREAM_OPUS` | `USE_STREAM_OPUS` | n | `audio.codec = opus` for RTSP/RTP (links bare libopus, not opusfile). |
 | `BR2_PACKAGE_TIMPS_BACKCHANNEL` | `USE_BACKCHANNEL` | n | ONVIF audio backchannel (RTSP client → speaker), native `IMP_AO`. |
@@ -982,7 +982,7 @@ Known limits to state plainly:
   `webrtc.enabled=0` or all slots taken, `426` = plaintext POST on a
   TLS-capable port with `webrtc.enabled=1`, `405` = wrong method.
 
-### 8a. Remote viewing via WebTorrent trackers (since v1.14.0, experimental)
+### 8a. Remote viewing via WebTorrent trackers (since v1.14.0)
 
 What it is: the camera side of the thingino viewer page
 (viewer.thingino.com), wire-compatible with raptor's `rwd`. Camera and viewer
