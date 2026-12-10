@@ -6,7 +6,7 @@ firmware. Everything here is verified against the `main` branch of
 <https://github.com/Lu-Fi/timps> and against `package/timps/` in a thingino
 firmware tree.
 
-Applies to timps v1.13.5 (source: `main`, 2026-12-06)
+Applies to timps v1.14.0 (source: `main`, 2026-12-10)
 
 A statement marked **since vX** is new in that release — on an older camera
 describe the previous behaviour. Changes of v1.11.0, v1.11.1 and v1.12.0 in `CHANGELOG.md` are marked
@@ -152,7 +152,7 @@ variable. **If a feature is compiled out, no config key can turn it on.**
 | `BR2_PACKAGE_TIMPS_TIMELAPSE` | `USE_TIMELAPSE` | y | Periodic JPEG timelapse (~4 KB). Off → `caps.timelapse.available=0`. |
 | `BR2_PACKAGE_TIMPS_TLS` | `USE_TLS` | y | HTTPS (`http.https`) + RTSPS (`rtsp.tls`) via mbedTLS. Selects `BR2_PACKAGE_MBEDTLS`. Off → `tls.available=0` in `GET /control` and TLS keys are inert. |
 | `BR2_PACKAGE_TIMPS_WEBRTC` | `USE_WEBRTC` | y | `POST /webrtc/whep`. **Depends on `TIMPS_TLS` and `TIMPS_CONTROL`**, selects `BR2_PACKAGE_MBEDTLS_DTLS_SRTP`. Off → `caps.webrtc` key is **absent** from `GET /control`. |
-| *(none yet; proposed `BR2_PACKAGE_TIMPS_WEBTORRENT`)* | `USE_WEBTORRENT` | n | **Unreleased, experimental.** Remote viewing through public WebTorrent trackers (§8a). Implies `USE_WEBRTC`. Off → `caps.webtorrent` **absent**. |
+| `BR2_PACKAGE_TIMPS_WEBTORRENT` | `USE_WEBTORRENT` | n | **Since v1.14.0, experimental.** Remote viewing through public WebTorrent trackers (§8a). Implies `USE_WEBRTC`. Off → `caps.webtorrent` **absent**. |
 | `BR2_PACKAGE_TIMPS_SRT` | `USE_SRT` | n | MPEG-TS over SRT (libsrt). Off → `srt.available=0`. |
 | `BR2_PACKAGE_TIMPS_STREAM_OPUS` | `USE_STREAM_OPUS` | n | `audio.codec = opus` for RTSP/RTP (links bare libopus, not opusfile). |
 | `BR2_PACKAGE_TIMPS_BACKCHANNEL` | `USE_BACKCHANNEL` | n | ONVIF audio backchannel (RTSP client → speaker), native `IMP_AO`. |
@@ -949,7 +949,7 @@ Answer template for "how do I get WebRTC on my camera":
    on `USE_WEBRTC` builds.
 3. **Check from outside:** `GET /control` → `caps.webrtc`. Absent = not built.
    `{"available":1,"enabled":2}` = ready.
-4. **Audio:** WHEP carries G.711, and (unreleased) Opus when `audio.codec =
+4. **Audio:** WHEP carries G.711, and (since v1.14.0) Opus when `audio.codec =
    opus` in a `USE_STREAM_OPUS` build and the browser offers Opus. On the usual
    `audio.codec = aac` camera, `audio.codec2 = pcmu` (the `USE_WEBRTC` default)
    runs a second independent G.711u encode so WHEP gets audio while
@@ -982,7 +982,7 @@ Known limits to state plainly:
   `webrtc.enabled=0` or all slots taken, `426` = plaintext POST on a
   TLS-capable port with `webrtc.enabled=1`, `405` = wrong method.
 
-### 8a. Remote viewing via WebTorrent trackers (unreleased, experimental)
+### 8a. Remote viewing via WebTorrent trackers (since v1.14.0, experimental)
 
 What it is: the camera side of the thingino viewer page
 (viewer.thingino.com), wire-compatible with raptor's `rwd`. Camera and viewer
@@ -990,8 +990,8 @@ meet in a room on public WebTorrent trackers; the tracker relays the signed
 SDP offer and answer, the media then goes directly camera <-> browser over the
 WebRTC path above. Reference: `docs/ai/config-keys.md` §18a.
 
-1. **Build:** `USE_WEBTORRENT=1` (implies `USE_WEBRTC`). There is no thingino
-   Kconfig symbol yet. Needs `/etc/ssl/certs/ca-certificates.crt` in the image
+1. **Build:** `USE_WEBTORRENT=1` (implies `USE_WEBRTC`); thingino Kconfig
+   `BR2_PACKAGE_TIMPS_WEBTORRENT` (default n). Needs `/etc/ssl/certs/ca-certificates.crt` in the image
    unless `webtorrent.tls_verify = 0`.
 2. **Runtime:** WebRTC running (`webrtc.enabled`, DTLS certificate), then
    `POST /control {"webtorrent":{"enabled":1}}` (live). The first enable
@@ -1022,8 +1022,12 @@ State plainly:
   viewer, repeated hole-punch checks, a persisted key, rotation that re-joins
   at once, no key in the log, `max_sessions` without evicting LAN viewers, and
   binary ids with a `0x00` byte handled (see the accuracy note in §12).
-- Untested on cameras, public trackers and mobile networks so far; tested on
-  a host build against a local tracker (`make test-wt`, `make test-wt-e2e`).
+- Tested on a host build against a local tracker (`make test-wt`,
+  `make test-wt-e2e`) and on a T23 camera (OpenIMP) with the two public
+  trackers and viewer.thingino.com in a browser on the same network. Not yet
+  tested from a mobile network or behind a NAT that needs the srflx candidate.
+  A camera network that blocks outbound TCP 443 keeps the trackers
+  unreachable (602).
 
 ---
 

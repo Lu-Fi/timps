@@ -1,9 +1,9 @@
 # timps `/control` error codes
 
-**Applies to timps v1.13.5 plus the unreleased WebTorrent codes (6xx).** All
+**Applies to timps v1.14.0.** All
 of it is **since v1.10.1**; older builds have no `errors` object, no
 `rotation_state` and no `caps.err_v`. 1.11.0 to 1.13.5 add no code (`caps.err_v`
-stays `1`); 1.12.0 retires 208. **Unreleased:** 601..607 (WebTorrent), `caps.err_v`
+stays `1`); 1.12.0 retires 208. **v1.14.0:** 601..607 (WebTorrent), `caps.err_v`
 = `2` on every build.
 
 Source: `src/err_codes.h` (the numbers), `src/control.c` (where a POST

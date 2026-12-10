@@ -331,6 +331,37 @@ Audio over WHEP needs G.711 on the wire: either `audio.codec` is already
 second encode. With neither, the answer rejects the audio m-section
 (`m=audio 0 …`) and the session is video-only.
 
+## `webtorrent.*` — remote viewing via WebTorrent trackers (since v1.14.0, experimental)
+
+Only in `USE_WEBTORRENT` builds (thingino `BR2_PACKAGE_TIMPS_WEBTORRENT`,
+default **n**; implies `USE_WEBRTC`); elsewhere the keys log `unknown key`.
+Off by default. Key names as raptor.conf `[webtorrent]`, and the same
+configured key gives the same room and link on raptor and timps. Needs WebRTC
+running (`webrtc.enabled` not `0`, a DTLS certificate). While on, the camera
+keeps outbound `wss://` connections to the trackers (third-party servers; they
+see its public IP and the SDP) and asks the STUN server for its public
+address. **The link is the only access control.** What it does, how to use it
+and its limits: [Streaming Protocols](Streaming-Protocols.md#remote-viewing-webtorrent-share-link-experimental).
+
+| Key | Type | Default | Range | Live? | Description |
+| --- | --- | --- | --- | --- | --- |
+| `webtorrent.enabled` | bool | 0 | 0/1 | **Live** | Starts/stops the tracker connections within a second; `0` also closes the running remote sessions. Without WebRTC the feature reports `error` `601`, and a POST reply carries `"webtorrent.enabled":601` in `errors`. |
+| `webtorrent.tracker` | string | `wss://tracker.openwebtorrent.com,wss://tracker.webtorrent.dev` | comma list, max 3 used | **Live** (reconnect) | The viewer page uses the **first** of these two that accepts its connection, so a camera on only one of them is unreachable whenever the viewer fell back to the other. One URL (raptor's form) is valid. `ws://` (no TLS) is accepted for a local test tracker and logs a warning. |
+| `webtorrent.stun_server` | string | `stun.l.google.com` | — | **Live** (next offer / reconnect) | Asked for the camera's public address, once per offer, from that session's own UDP socket. Sees the camera's public IP. |
+| `webtorrent.stun_port` | int | 19302 | 1–65535 | **Live** | |
+| `webtorrent.tls_verify` | bool | 1 | 0/1 | **Live** (reconnect) | `1` = tracker certificate checked against `/etc/ssl/certs/ca-certificates.crt` with host name check; a missing bundle refuses the connection (`604`). `0` = no check: a network attacker could then see and alter the SDP (IP addresses), but cannot learn the key or forge a signed offer. |
+| `webtorrent.share_key` | string | `""` | 8–26 characters 0x21–0x7e, no space (else `606`) | **File-only**, or the `share`/`rotate` actions | **Secret.** Never in `GET /control`, the POST echo, `/events` or the log. Empty = 20 random `[a-zA-Z0-9]` generated at the first enable and written to `/etc/timps.conf` (raptor makes a new one at each start). The link key is raptor's 4-character prefix + `_` + this key. |
+| `webtorrent.viewer_url` | string | `https://viewer.thingino.com/share.html` | — | **Live** | Base of the link the `share` action returns: `<viewer_url>#key=<link key>`. The key rides in the URL fragment, which browsers do not send to the web server. |
+| `webtorrent.max_sessions` | int | 2 | 1–4 | **Live** | Remote viewers at once, out of the 4 WebRTC slots shared with LAN WHEP. A further offer is not answered (`counters.full`); nobody is evicted. |
+
+Actions, not keys: `POST /control {"webtorrent":{"action":"share"}}` returns
+`"webtorrent":{"key":"<link key>","url":"<viewer_url>#key=<link key>"}`
+(generating and saving a key first if none is set);
+`{"webtorrent":{"action":"rotate"}}` writes a new key at once, re-joins every
+tracker with it, closes the running remote sessions (LAN WHEP sessions stay)
+and returns the new link; the old link stops working. See
+[HTTP /control API](HTTP-Control-API.md#remote-viewing-webtorrent-since-v1140-experimental).
+
 ## `events.*` — Server-Sent-Events push stream
 
 File-only startup settings (`USE_CONTROL` builds).

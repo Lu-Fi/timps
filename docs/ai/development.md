@@ -1,6 +1,6 @@
 # timps — Developer and test notes
 
-Applies to timps v1.13.5 (source: `main`, 2026-12-06).
+Applies to timps v1.14.0 (source: `main`, 2026-12-10).
 
 **Audience: an AI assistant or a developer changing timps itself.** For
 answering user questions read `reference.md` first; for build basics

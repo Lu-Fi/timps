@@ -149,7 +149,7 @@ footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; justify-content: space
     <h2>Features</h2>
     <p class="sub">Everything a camera needs, in one small process.</p>
     <div class="grid">
-      <div class="card"><h3>Streaming</h3><p>RTSP with H.264/H.265 and AAC/G.711, fragmented MP4 for the browser (MSE), JPEG snapshot and MJPEG. Optional RTSPS/HTTPS, MPEG-TS over SRT and WebRTC/WHEP.</p></div>
+      <div class="card"><h3>Streaming</h3><p>RTSP with H.264/H.265 and AAC/G.711, fragmented MP4 for the browser (MSE), JPEG snapshot and MJPEG. Optional RTSPS/HTTPS, MPEG-TS over SRT and WebRTC/WHEP. Experimental: remote viewing through viewer.thingino.com share links (WebTorrent trackers, off by default).</p></div>
       <div class="card"><h3>On-demand encoding</h3><p>A stream is encoded only while a client watches. The frame sources keep running by default, so exposure and day/night stay correct while nobody watches.</p></div>
       <div class="card"><h3>Live control API</h3><p><code>GET/POST /control</code>: ISP image, encoder, OSD, audio, motion, day/night, changed live and persisted. <code>caps</code> says what this SoC and build support.</p></div>
       <div class="card"><h3>Event stream</h3><p><code>GET /events</code> (SSE) pushes motion, day/night and stats events instead of polling.</p></div>
@@ -183,9 +183,10 @@ footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; justify-content: space
 
   <section id="new">
     <h2>What's new</h2>
-    <p class="sub">v1.13.0 released 2026-11-21, v1.12.1 on 2026-11-08, v1.12.0 on 2026-11-07. Full list in the <a href="https://github.com/Lu-Fi/timps/blob/main/CHANGELOG.md">changelog</a>.</p>
+    <p class="sub">v1.14.0 released 2026-12-10, v1.13.0 on 2026-11-21, v1.12.1 on 2026-11-08, v1.12.0 on 2026-11-07. Full list in the <a href="https://github.com/Lu-Fi/timps/blob/main/CHANGELOG.md">changelog</a>.</p>
     <div class="news">
       <ul>
+        <li><strong>v1.14.0 - remote viewing (experimental):</strong> a share link opens viewer.thingino.com, which meets the camera on public WebTorrent trackers; the media goes directly over WebRTC. Same links as raptor. Off by default, in builds with <code>USE_WEBTORRENT</code>. The link is the only access control; no TURN relay, IPv4 only. Tested on a T23 on the same LAN, not yet from a mobile network.</li>
         <li><strong>v1.13.0 - live sensor rate:</strong> <code>sensor.fps</code> can be POSTed without a restart, and <code>"persist":false</code> applies values without writing the config file, for board day/night scripts.</li>
         <li><strong>v1.13.0 - day/night fixes:</strong> cameras without IR LEDs switch to day when a room light comes on; a railed dark look learns its bar; fewer pointless checks and looks; gain caps survive a day/night switch.</li>
         <li><strong>v1.13.0 - audio with the vendor libimp:</strong> on T31/T40/T41 timps records on AI device 1, where <code>audio.ns</code>, <code>audio.agc</code> and <code>audio.high_pass</code> act.</li>

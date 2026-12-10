@@ -1079,7 +1079,7 @@ get colour back".** Let the day/night machine do it, or drive
 
 Related warning: `running_mode=<d> never followed the switch to <mode>` — the board hook chain (`switch_cmd` → `color`
 → `POST /control`) is incomplete, or someone overrode the mode by hand.
-**Unreleased:** timps then no longer re-POSTs that stale `running_mode`
+**Since v1.13.0:** timps no longer re-POSTs that stale `running_mode`
 (before, the re-assert drove the ISP against its own switch).
 
 **(b) Wrong Bayer/flip handling at ISP probe time.** On T21 (and relatives)
@@ -1151,9 +1151,9 @@ brings it back.
 | `switching to day\|night (<why>): <cmd> …` | I | The board drive; the tail is machine-readable. |
 | `daynight.day_gain A is above night_gain B - swapped` | W | `day_gain` must be the lower number. |
 | `ISP did not follow the switch to <mode> - one cycle` | W | The ISP latched; one real edge through the other mode. A restart cures a permanent latch. |
-| `ISP is in <mode> while auto day/night stands on <mode> - switching back (daynight.enabled = 0 to switch by hand)` | W | **Unreleased.** Something outside timps (a hand-run `daynight day`/`night`) switched the ISP while auto runs; after 10 s timps switches back. If the ISP falls back again, each re-switch waits twice as long (up to 16 min) until the ISP has agreed for 60 s. Switch by hand only with `daynight.enabled = 0`. |
+| `ISP is in <mode> while auto day/night stands on <mode> - switching back (daynight.enabled = 0 to switch by hand)` | W | **Since v1.13.0.** Something outside timps (a hand-run `daynight day`/`night`) switched the ISP while auto runs; after 10 s timps switches back. If the ISP falls back again, each re-switch waits twice as long (up to 16 min) until the ISP has agreed for 60 s. Switch by hand only with `daynight.enabled = 0`. |
 | `no exposure reading from <path> - detection idle` | W | Check `daynight.isp_path`. |
-| `boot: no exposure reading - asserting <mode> (image.running_mode in the file)` | W | No measurement at boot; the mode in `/etc/timps.conf` is asserted once. While auto runs, that file value is the last mode set outside auto, not the last switch (**unreleased** wording; before: `asserting the persisted <mode>`). |
+| `boot: no exposure reading - asserting <mode> (image.running_mode in the file)` | W | No measurement at boot; the mode in `/etc/timps.conf` is asserted once. While auto runs, that file value is the last mode set outside auto, not the last switch (**since v1.13.0** wording; before: `asserting the persisted <mode>`). |
 | `'<cmd> <arg>' failed (rc=…) - is the script installed?` | W | `daynight.switch_cmd` missing. **Without it the IR-cut filter never moves.** |
 | `'<cmd> on\|off' failed (rc=…)` | W | `daynight.irprobe_cmd` missing/failing; two in a row turn looks off for the session (the camera then checks like one without a switchable LED). |
 | `illuminator could not be switched back on after a look …` | W | The hook failed twice; the LED may stay off until the next switch. |
@@ -1652,8 +1652,8 @@ lowest latency, leave audio off or play it on a wired/built-in output.
 
 ### 4.3a Remote viewing via WebTorrent trackers (experimental)
 
-`src/webtorrent/`, build flag `USE_WEBTORRENT` (no thingino Kconfig symbol
-yet), runtime switch `webtorrent.enabled` (default `0`). Same protocol as
+`src/webtorrent/`, build flag `USE_WEBTORRENT` (thingino Kconfig
+`BR2_PACKAGE_TIMPS_WEBTORRENT`, default n), runtime switch `webtorrent.enabled` (default `0`). Same protocol as
 raptor's `rwd`: the viewer page (viewer.thingino.com) and the camera meet in a
 room on public WebTorrent trackers; the tracker only relays the signed SDP
 offer and answer, the media goes directly camera <-> browser over the same
@@ -2704,7 +2704,7 @@ mbedTLS.
 Latest release in `CHANGELOG.md` is **1.13.4 (2026-12-05)**. The table
 below stops at 1.9.28; for a fix after that, the "since vX" mark in this
 file or the `CHANGELOG.md` heading the entry sits under is the upgrade target,
-and "since the next release" means not released yet. Two caveats before
+and "since v1.14.0" means not released yet. Two caveats before
 quoting a released version at a user:
 
 - `CHANGELOG.md` **jumps from `[1.2.0]` to `[1.5.0]`**. The 1.3.x/1.4.x fixes
@@ -3030,7 +3030,7 @@ Every one of these is discussed in §3.3–§3.6; the table is the index.
 | `look (%s) skipped: lit %.0f, bar %.0f` | D | **Since v1.12.0.** A look that could not find day, not run (§3.3). |
 | `check (%s): day, exposure %.0f < %.0f` / `check (%s): night, exposure %.0f` | I | The day pipeline's verdict; the exposure is what `day_gain` is compared with. |
 | `ISP did not follow the switch to %s - one cycle` | W | The ISP latch; one real transition. §3.4 |
-| `ISP is in %s while auto day/night stands on %s - switching back (daynight.enabled = 0 to switch by hand)` | W | **Unreleased.** A standing ISP desync (hand-run board script) re-switched once after 10 s. |
+| `ISP is in %s while auto day/night stands on %s - switching back (daynight.enabled = 0 to switch by hand)` | W | **Since v1.13.0.** A standing ISP desync (hand-run board script) re-switched once after 10 s. |
 | `boot: no exposure reading - asserting %s (image.running_mode in the file)` | W | No measurement at boot. |
 | `'%s %s' failed (rc=%d) - is the script installed?` | W | `daynight.switch_cmd` missing. **Without it the IR-cut filter never moves.** §11.2 |
 | `'%s %s' failed (rc=%d)` | W | `daynight.irprobe_cmd` missing/failing; two in a row turn looks off. |

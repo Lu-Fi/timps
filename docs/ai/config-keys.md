@@ -1,6 +1,6 @@
 # timps configuration keys — complete reference
 
-**Applies to timps v1.13.5 (source: `main`, 2026-12-06).**
+**Applies to timps v1.14.0 (source: `main`, 2026-12-10).**
 
 A statement marked **since vX** is new in that release — on an older camera
 the *previous* behaviour is the one to describe. Changes of v1.11.0, v1.11.1 and v1.12.0 in `CHANGELOG.md` are marked
@@ -233,7 +233,7 @@ Section is readable via `GET /control`; only `debug_modules` is POST-able.
 | `general.debug_modules` | string[64] | `""` | — | **live** | Comma-separated module names forced to DEBUG regardless of `loglevel`, e.g. `HAL_ING,DAYNIGHT`. Live on purpose: restarting to enable debugging destroys the state you are trying to observe. |
 | `general.imp_polling_timeout` | int | `500` | 10..10000 | file-only, restart | ms, `IMP_*_PollingStream` timeout. `0` would make the video thread spin and the watchdog `SIGTERM` the daemon seconds after the first client — hence the floor of 10. |
 | `general.osd_pool_size` | int | `1024` | 1..1024 | file-only, restart | KB of IMP OSD pool. 1024 is the T-series maximum; larger is rejected by libimp anyway. |
-| `general.client_queue_kb` | int | `2048` | 128..8192 | file-only, restart | **Unreleased.** Byte budget per client queue (RTSP, fMP4, MJPEG, WebRTC, SRT, recorder): a client that falls behind keeps at most this much video alive in RAM, then the oldest packets are dropped (the client sees a gap until the next keyframe). 2048 covers a GOP burst at high bitrates. 32 MB boards: ~384 (about 1 s at 3 Mbit/s); a weak Wi-Fi client then loses frames sooner. Was the compile-time `FQ_MAX_BYTES`, which still sets the fallback. |
+| `general.client_queue_kb` | int | `2048` | 128..8192 | file-only, restart | **Since v1.13.1.** Byte budget per client queue (RTSP, fMP4, MJPEG, WebRTC, SRT, recorder): a client that falls behind keeps at most this much video alive in RAM, then the oldest packets are dropped (the client sees a gap until the next keyframe). 2048 covers a GOP burst at high bitrates. 32 MB boards: ~384 (about 1 s at 3 Mbit/s); a weak Wi-Fi client then loses frames sooner. Was the compile-time `FQ_MAX_BYTES`, which still sets the fallback. |
 | `general.fs_keepalive` | int or word | `1` | -1..1 | file-only, restart | **since v1.10.0; default `1` since v1.12.0** (before: `-1`/auto). `-1` or `auto`, `0` or `off`/`false`/`no`, `1` or `on`/`true`/`yes`; numbers outside -1..1 are clamped, anything else logs a warning and runs auto (`-1`), which with the default `1` means a typo turns the keepalive **off** outside OpenIMP T23/T40/T41. On: `ing_start()` holds every video FrameSource (and the dedicated `jpeg.*` one) enabled until the daemon stops: no FrameSource is disabled at runtime except at start/stop (and on a kept channel whose `EnableChn` failed, which is retried); encoders stay on-demand. **since v1.10.1** this includes the video watchdog, which only restarts the encoder. **Auto resolves to on only for `USE_OPENIMP` builds on T23, T40 and T41** (T23/T41: a FrameSource disable/enable while the sensor streams can hang the SoC; T40, **since v1.11.0**: the AE stops without frames, so day/night read a frozen exposure), off on every vendor-libimp build and on T10/T20/T21/T30/T31/T40 with OpenIMP. The resolved value is `caps.framesource.keepalive` in `GET /control` (`caps.framesource.cfg` is the raw value) and the start-up line `framesource keepalive on|off (general.fs_keepalive=N[, auto])`. See pitfalls below and `dev_notes/FS_KEEPALIVE_2026-10.md`. |
 | `general.syslog` | bool | `1` | — | file-only, restart | **Not a stored field** — handled as a side effect in `set_kv()` (`log_set_syslog()`). Never appears in `GET /control` and cannot be POSTed. `0` = stdout only, no `logread`. |
 | `general.trace` | int (bitmask) | `0` | unclamped | file-only, restart | Developer send-pipeline tracing. Bits: `1` per-AU gap/age/send, `2` per-write timing, `4` fanqueue backlog, `8` periodic summary, `15` = all. **Only does anything in a `USE_TRACE=1` build**; parsed and ignored otherwise. Side-effecting key like `general.syslog`: no table entry, no `F_CTRL`, not in `?fields=1`. |
@@ -403,7 +403,7 @@ way to check.
 | `image.running_mode` | int | `0` | 0..1 | all | `0` day, `1` night (IR-cut/mono pipeline). **Since v1.13.0** a POST is not written to `/etc/timps.conf` while `daynight.enabled = 1` and `daynight.mode = auto` (the engine decides again at every boot); before, every day/night switch persisted it. |
 | `image.anti_flicker` | int | `1` (**since v1.10.0**; `2` up to v1.9.33) | 0..2 | all | `0` off, `1` 50 Hz, `2` 60 Hz. Live. Pick the mains frequency: `1` in Europe, most of Asia and Africa, Australia; `2` in most of the Americas, South Korea, Taiwan, the Philippines, Saudi Arabia, western Japan. The wrong value lets the AE step the exposure in units of the wrong half-period, which shows as horizontal bands under LED/fluorescent light (a T23 sc2336p on 50 Hz mains: row ripple 1.15 % RMS at `2`, 0.09 % at `1`). The thingino template carries the key explicitly (`2` up to v1.9.33, `1` since v1.10.0), so an upgraded camera whose `/etc/timps.conf` was ever written (a persisted `POST /control`, a hand edit: the file then lives in the overlay) keeps `2`; a factory reset, a full flash or a never-written file gets `1`. See troubleshooting §3.1. |
 | `image.ae_compensation` | int | `128` | 0..255 | T10 T20 T23 T30 T31 T40 C100, T21 and T41 with the open libimp | `ISP_HAS_AECOMP`. T21 only with OpenIMP, **since v1.13.1** (weak `IMP_ISP_Tuning_SetAeComp`; the vendor 1.0.33 libimp has none, the key then reports unsupported; needs an open-tx-isp with the T21 AE target compensation; measured mean luma 99 / 129 / 159 at 40 / 128 / 200, settles in 4-5 s). T40 (vendor and OpenIMP libimp) **since v1.12.0**, same call as T41. On T41 only with OpenIMP, **since v1.9.33** (`AeScenceAttr.AeTargetComp`; measured mean luma 8 / 57 / 98 at 40 / 128 / 230), unsupported with the vendor libimp. |
-| `image.max_again` | int | `160` | 0..255 | T10 T20 T21 T23 T30 T31 T40 C100 (T32 T33 unreleased) | `ISP_HAS_GAINS`; absent on T41. T40 **since v1.12.0** (T32/T33 **unreleased**, untested on a camera): `AeExprInfo.AeMaxAGain` = 1024 × 2^(value/32) (160 = 32×); `160` leaves the stack's own ceiling until another value was set, then switches the cap off again. |
+| `image.max_again` | int | `160` | 0..255 | T10 T20 T21 T23 T30 T31 T40 C100 (T32 T33 since v1.13.0) | `ISP_HAS_GAINS`; absent on T41. T40 **since v1.12.0** (T32/T33 **since v1.13.0**, untested on a camera): `AeExprInfo.AeMaxAGain` = 1024 × 2^(value/32) (160 = 32×); `160` leaves the stack's own ceiling until another value was set, then switches the cap off again. |
 | `image.max_dgain` | int | `80` | 0..255 | T10 T20 T21 T23 T30 T31 C100 | `ISP_HAS_GAINS`. |
 | `image.sinter_strength` | int | `128` | 0..255 | T10 T20 T21 T23 T30 T31 C100, T41 with the open libimp | `ISP_HAS_NR`, spatial NR. T10/T20/T21 with the vendor libimp: accepted but no effect (the vendor firmware renormalises it); acts with the open libimp (OpenIMP; 128 = the vendor picture). **T30** (vendor and OpenIMP libimp), **since v1.12.0**: 0..255 maps onto the T30's 50..150 % ratio, 128 = 100 % (the vendor picture); before, 128 was written as 128 %. **T41**: only with OpenIMP, **since v1.9.33** (Module_Ratio entry 0; image noise 488 / 351 / 216 at 0 / 128 / 255); not on T40. |
 | `image.temper_strength` | int | `128` | 0..255 | T10 T20 T21 T23 T30 T31 C100, T41 with the open libimp | `ISP_HAS_NR`, temporal NR. Same OpenIMP note and the same T30 50..150 % mapping as `sinter_strength`. **T41**: only with OpenIMP, **since v1.10.0** (Module_Ratio entry 1; v1.9.33 left it unsupported); temporal denoise, visible only at high gain (frame-to-frame noise 9.8 at 0 vs 2.5 at 128), saturates above ~128; independent of `sinter_strength`. |
@@ -1253,7 +1253,7 @@ to `total_gain`.
   `{"daynight":{"probe":1}}`. A lit level that stays more than 10 % above
   the reference for 60 s (the light of the last look has gone) becomes the
   reference, and the next look relearns the scene bar; 3 readings in a row
-  under that line, or one under the reference, end the 60 s (**unreleased**:
+  under that line, or one under the reference, end the 60 s (**since v1.13.0**:
   before, it only had to stay above the reference itself once it had
   crossed the 10 % line, Lu-Fi/openimp#358). **Since v1.11.0** a look taken while the lit level was still moving (a
   lamp coming on, another camera's look; a 20 s jump excepted) sets no
@@ -1279,7 +1279,7 @@ to `total_gain`.
   a brighter light still asks. Nothing failed yet (after boot): 2 × `day_gain`.
   `k` and the failures survive jumps and day, not a restart; the `look (...)`
   debug line logs `k`.
-* **No check far above day** (**unreleased**): whatever the bar, a look does
+* **No check far above day** (**since v1.13.0**): whatever the bar, a look does
   not ask while the reading without the illuminator is above
   `1.3 × day_gain / min(k, 1)`. In the fleet 0 of 107 checks asked at or
   above `day_gain` found day (2026-11-10/14); the margin is for scenes with
@@ -1290,7 +1290,7 @@ to `total_gain`.
   at its limit or above 4 × `night_gain` (the Eufy reads 40960 in the dark
   without a reported limit). A jump forgets the bar (new light). A check
   without a look before it (boot, guarantee) leaves the bar to the next
-  look to learn; the skip test runs meanwhile (**unreleased**: before, it
+  look to learn; the skip test runs meanwhile (**since v1.13.0**: before, it
   was off while the bar was unlearned). Checks are
   locked out for 1, 2, 4, 8, 16 min after consecutive failures, then 16 min
   each (**since v1.11.0**, before: doubling without limit); a day resets it.
@@ -1521,7 +1521,7 @@ published a fingerprint in an SDP answer.
 
 WebRTC reuses `http.tls_cert`/`http.tls_key` for the DTLS identity, so a camera
 with no usable cert has `/webrtc/whep` disabled outright. Media is H.264 over
-SRTP plus G.711 from `audio.codec2` (unreleased: or Opus when `audio.codec =
+SRTP plus G.711 from `audio.codec2` (since v1.14.0: or Opus when `audio.codec =
 opus` in a `USE_STREAM_OPUS` build) — no H.265, no NACK/FEC/congestion control,
 no IPv6. WHEP itself has no NAT traversal: LAN/VPN only. Remote viewing goes
 through §18a.
@@ -1530,8 +1530,8 @@ through §18a.
 
 ## 18a. `webtorrent.*` (remote viewing via WebTorrent trackers)
 
-**Unreleased, experimental.** Only in a `USE_WEBTORRENT` build (implies
-`USE_WEBRTC`; no thingino Kconfig symbol yet), otherwise the keys log `unknown
+**Since v1.14.0, experimental.** Only in a `USE_WEBTORRENT` build (implies
+`USE_WEBRTC`; thingino Kconfig `BR2_PACKAGE_TIMPS_WEBTORRENT`, default n), otherwise the keys log `unknown
 key`. Off by default. Key names as raptor.conf `[webtorrent]`; the protocol,
 the room and the link format are raptor `rwd`'s, so viewer.thingino.com plays
 a timps camera unchanged. Needs WebRTC (§18) to be running: `webrtc.enabled`
@@ -1733,7 +1733,7 @@ Every one maps to `USE_<X>=$(if $(BR2_PACKAGE_TIMPS_<X>),1,0)` in
 | `BR2_PACKAGE_TIMPS_TIMELAPSE` | **y** | — | `-DUSE_TIMELAPSE` | Periodic JPEG snapshots + pruning | `timelapse.available = 0`, WebUI hides the page. ~4 KB saved. |
 | `BR2_PACKAGE_TIMPS_TLS` | **y** | selects `BR2_PACKAGE_MBEDTLS` | `-DUSE_TLS` | `src/tls.c`: HTTPS on the HTTP port + RTSPS. Installs `/usr/bin/generate-timps-tls-certs.sh`. With `BR2_PACKAGE_THINGINO_UHTTPD_TLS=y` it also uncomments `http.https = 1` in the shipped `/etc/timps.conf`. | No HTTPS, no RTSPS. `BR2_PACKAGE_TIMPS_WEBRTC` becomes unselectable. `audio.talk_ws = 1` can never be satisfied. No cert generator, so `S95timps`'s fallback silently does nothing. |
 | `BR2_PACKAGE_TIMPS_WEBRTC` | **y** | depends on `TIMPS_TLS` **and** `TIMPS_CONTROL`; selects `BR2_PACKAGE_MBEDTLS_DTLS_SRTP` | `-DUSE_WEBRTC` (forces `USE_TLS`/`USE_CONTROL`) | `POST /webrtc/whep` ICE-lite + DTLS-SRTP, H.264 + G.711, max 4 sessions | `/webrtc/whep` not served (404); the `webrtc.*` keys are unknown. |
-| `BR2_PACKAGE_TIMPS_WEBTORRENT` | *(not in thingino yet; proposed **n**)* | proposed: depends on `TIMPS_WEBRTC`, selects `BR2_PACKAGE_CA_CERTIFICATES` | `-DUSE_WEBTORRENT` (forces `USE_WEBRTC`) | Remote viewing through WebTorrent trackers (§18a); about +32.6 KB code (`size` text) on T31/T23 with the fleet flags (unreleased measurement) | `caps.webtorrent` absent; `webtorrent.*` unknown. Until the symbol exists, build with `USE_WEBTORRENT=1` by hand. |
+| `BR2_PACKAGE_TIMPS_WEBTORRENT` | **n** | depends on `TIMPS_WEBRTC`, selects `BR2_PACKAGE_CA_CERTIFICATES` | `-DUSE_WEBTORRENT` (forces `USE_WEBRTC`) | Remote viewing through WebTorrent trackers (§18a); about +32.6 KB code (`size` text) on T31/T23 with the fleet flags | `caps.webtorrent` absent; `webtorrent.*` unknown. |
 | `BR2_PACKAGE_TIMPS_SRT` | **n** *(no `default` line at all)* | selects `BR2_PACKAGE_LIBSRT` | `-DUSE_SRT` | MPEG-TS over SRT | No SRT listener/caller; `srt.*` keys are inert. |
 | `BR2_PACKAGE_TIMPS_OSD_HINTING` | **n** | — | `-DUSE_OSD_HINTING` | Geometric OSD-text autohinter in the TTF rasterizer (~2.1 KB) | `osd.hinting` is the textbook "parses but does nothing": accepted, clamped, persisted, echoed, no visual change. `config.c` logs one WARN per session saying so. |
 | `BR2_PACKAGE_TIMPS_BACKCHANNEL` | **n** | — | `-DUSE_BACKCHANNEL` | ONVIF audio backchannel via native `IMP_AO` (no external `/bin/iac`); G.711 decode is pure C. Uncomments `audio.backchannel = 1` in the shipped config. | No talk-back; `audio.backchannel` inert; `caps.backchannel.available = 0`. |
@@ -1973,7 +1973,7 @@ The breakdown:
 
 * **222** from the `cfg_field` tables — `sensor` 11, `image` 31, `audio` 24,
   `jpeg` 7, `rtsp` 7, `http` 12, `webrtc` 4, `events` 3, `general` 5, `sim` 4,
-  (unreleased: + `webtorrent` 8, §18a)
+  (since v1.14.0: + `webtorrent` 8, §18a)
   `srt` 8, `osd` 5, `motion` 9, `record` 10, `timelapse` 6, `daynight` 23,
   `video<N>` 26 (with `mbrc`, since v1.12.0), `osd<S>.<N>` 14,
   `privacy<S>.<N>` 6, `roi<S>.<N>` 7.

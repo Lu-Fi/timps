@@ -63,6 +63,7 @@ exhaustive config-key reference (`config-keys.md`).
 - **Image rotation** — 90/270 on T31 (libimp) and T40/T41 (hardware I2D, plus genuine per-channel 180°); with OpenIMP on T10/T20/T21/T23/T30 through `IMP_FrameSource_SetChnRotate`, within OpenIMP's limits (`OpenIMP_Cap_FsRotate`). T23 with the vendor libimp has no rotation, and since v1.12.0 a T23 `90` turns the other way (see [CHANGELOG](CHANGELOG.md)); on other SoCs a 180° flip is `image.hflip`+`image.vflip`
 - **Optional HTTPS/RTSPS (mbedTLS) and MPEG-TS/SRT output**
 - **Optional WebRTC/WHEP** — H.264 (+ G.711) straight into a browser over ICE-lite/DTLS-SRTP, no plugin and no MSE buffering; LAN/VPN only (no NAT traversal)
+- **Remote viewing via WebTorrent share links (experimental, since v1.14.0)** — `USE_WEBTORRENT`, off by default: the camera meets the viewer.thingino.com page on public WebTorrent trackers (wire-compatible with raptor's `rwd`), media goes directly camera <-> browser over WebRTC. The link is the only access control; no TURN relay, IPv4 only, H.264 + PCMU. See [Streaming Protocols](docs/wiki/Streaming-Protocols.md#remote-viewing-webtorrent-share-link-experimental)
 - **Authentication** — RTSP Digest, HTTP Digest/Basic (own MD5) + a `/control` token (per-boot + optional remote secret) with CORS
 - **Logging** — leveled logger to stderr and syslog (visible in `logread`)
 - **libimp check** — a `timpsd` built for the other libimp stack (vendor vs OpenIMP) exits 78/79 with a reason instead of crashing; `timpsd --check-libs` runs only that check
@@ -171,6 +172,7 @@ paths.
 | `USE_TLS` | HTTPS (`http.https`) + RTSPS (`rtsp.tls`) via mbedTLS. Auto-enabled when `libmbedtls` is linked |
 | `USE_SRT` | MPEG-TS over SRT output, listener (`srt.mode=listener`, default) or caller (`srt.mode=caller`). Auto-enabled when `libsrt` is linked |
 | `USE_WEBRTC` | WHEP endpoint (`/webrtc/whep`): ICE-lite + DTLS-SRTP, H.264 video + optional G.711 audio. Off by default; implies `USE_TLS`+`USE_CONTROL` and needs an mbedTLS with `MBEDTLS_SSL_DTLS_SRTP`. LAN/VPN only — see [WebRTC / WHEP](#webrtc--whep-webrtcwhep) |
+| `USE_WEBTORRENT` | remote viewing through public WebTorrent trackers (viewer.thingino.com share links), **experimental**. Off by default; implies `USE_WEBRTC`; needs the CA bundle `/etc/ssl/certs/ca-certificates.crt`; runtime switch `webtorrent.enabled` (default 0) |
 
 Full details, defaults and rationale for each flag: [Building](docs/wiki/Building.md).
 

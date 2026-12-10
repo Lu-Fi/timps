@@ -98,14 +98,16 @@ build/platform actually supports.
             "events_max_clients": 8,
             "motion": {...}, "privacy": {...}, "rotation": [...],
             "record": {...}, "backchannel": {...}, "play": {...},
-            "webrtc": {...}, "timelapse": {...} },
+            "webrtc": {...}, "webtorrent": {...}, "timelapse": {...},
+            "err_v": 2 },
   "image": { ... }, "audio": { ... }, "sensor": { ... },
   "video": { "0": { ... }, "1": { ... } },
   "osd": { "enabled": 1 }, "osd0": { "0": {...}, ... }, "osd1": { ... },
   "privacy": { "0": { "0": {...}, ... }, "1": { ... } },
   "daynight": { ... }, "motion": { ... }, "encoder": { "0": {...}, "1": {...} },
   "record": { ... }, "timelapse": { ... },
-  "srt": { "available": 0 }, "tls": { "available": 0 }
+  "srt": { "available": 0 }, "tls": { "available": 0 },
+  "webtorrent": { ... }
 }
 ```
 
@@ -142,6 +144,8 @@ cannot actually apply, instead of hardcoding a feature matrix client-side:
 | `caps.record` / `caps.timelapse` | `{"available":0\|1}` per `USE_RECORD`/`USE_TIMELAPSE`. |
 | `caps.backchannel` | `{"available":<bc_available()>,"talk_ws":0\|1\|2}` — `available` is whether the backchannel was actually configured at boot (restart-only master switch — see [Audio](Audio.md)). `talk_ws` is the browser-microphone WebSocket (`/talk`, `USE_BC_WS`) on the *same* backchannel, reported as a second flag rather than a second caps entry because a camera can perfectly well have the RTSP backchannel without it. It is the **resolved verdict**, not the raw `audio.talk_ws` value: `0` = this port would not serve `/talk` at all right now, `1` = served, TLS required, `2` = served, plain `ws://` accepted. `audio.talk_ws=1` on a plaintext port therefore reports `0` (every request would `426`), so a WebUI can gate its talk button on this one number. Nothing here says which scheme to dial: `1` always means `wss://`; for `2` take the scheme from the same `tls` field the media/control URLs use. |
 | `caps.webrtc` | (Only present in `USE_WEBRTC` builds — the key's **absence** is how a client tells "no WHEP endpoint here" from "compiled in but turned off", which an `{"available":0}` alone could not say.) `{"available":0\|1, "enabled":0\|1\|2}`. `available` folds compile-time and runtime state like `caps.backchannel`'s does: the shared DTLS context only exists once `webrtc_start()` built it. `enabled` is the **resolved** signalling requirement, not the raw `webrtc.enabled`, with the same 0/1/2 meaning as `caps.backchannel.talk_ws`: `0` = `/webrtc/whep` would refuse a POST right now, `1` = served but TLS is required for it, `2` = served and a plaintext POST is accepted. `webrtc.enabled=1` on a port with no TLS configured therefore reports `2`, because the endpoint only `426`s a downgrade, never a deployment choice. Added 1.9.17; before it a client had to `GET` the POST-only endpoint and read its `404`/`503`/`426`/`405`. `"chn_select":1` (added 1.9.23) says `POST /webrtc/whep?chn=N` picks the stream; an older daemon ignores `?chn=` and sends `webrtc.channel`. |
+| `caps.webtorrent` | Since v1.14.0, only in `USE_WEBTORRENT` builds (absent otherwise, like `caps.webrtc`). `{"available":0\|1, "enabled":0\|1}`: `available` = WebRTC is up, so remote viewing can work; `enabled` = `webtorrent.enabled`. Status and actions: [Remote viewing](#remote-viewing-webtorrent-since-v1140-experimental). |
+| `caps.err_v` | Version of the numeric error-code table used in the POST reply's `errors` object, `video.<N>.rotation_state` and `webtorrent.error`: `2` since v1.14.0 (added 601-607), `1` from v1.10.1 to v1.13.5. A client that meets a code it has no text for, or a higher `err_v` than it knows, should show the number. |
 | `caps.framesource` | `{"keepalive":0\|1, "cfg":-1\|0\|1}` — `keepalive` is `general.fs_keepalive` as resolved at start (1 = every video FrameSource is held enabled until the daemon stops; auto = on only for OpenIMP builds on T23/T40/T41), `cfg` the raw config value (`1` by default since v1.12.0, `-1` before). Read-only; the key is file-only and restart-bound. See [Architecture](Architecture.md#framesource-keepalive-generalfs_keepalive). |
 | `caps.daynight` | `{"available":0\|1, "ir_idle":0\|1}` — `available` per `USE_DAYNIGHT`; `ir_idle` = 1 when `daynight.ir_idle_off` could act on this start (it needs the FrameSource keepalive). The runtime state is `daynight.ir_idle` in the status object (`dark` = the illuminator is off because nobody watches). |
 | `caps.play` | `{"available":0\|1, "sounds":[...]}` — the play queue, with `sounds` live-enumerated from `/usr/share/sounds` (`.wav`/`.ulaw` always; `.opus` only when `USE_PLAY_OPUS` was actually compiled in, capped at 96 entries to bound the JSON response size). |
@@ -162,6 +166,7 @@ client should branch on **that**, never on a version comparison:
 | --- | --- | --- |
 | `caps.record` / `caps.timelapse` / `caps.play` / `caps.backchannel` / `caps.motion` | `USE_RECORD` / `USE_TIMELAPSE` / `USE_PLAY` / `USE_BACKCHANNEL` / IVS move API | `{"available":0}` |
 | `caps.webrtc` | `USE_WEBRTC` | key absent entirely |
+| `caps.webtorrent` (and the top-level `webtorrent` status) | `USE_WEBTORRENT` | keys absent entirely |
 | `srt` (top level) | `USE_SRT` | `{"available":0}` |
 | `tls` (top level) | `USE_TLS` | `{"available":0}` |
 
@@ -536,6 +541,7 @@ summary:
 | `sensor` | `sensor.*` | Persist-only; applied at the next ISP init. |
 | `motion` | `motion.enabled/sensitivity/cols/rows/monitor_stream` | All live — the HAL stops and recreates the whole IVS grid on any of these (a single request's several motion keys are batched into **one** rebuild via `hub_control_commit()`, not one rebuild per key). `hold_ms`/`skip_frames` are also POST-able (persist + echo) but only feed the grid/hold logic at the next such rebuild or a restart, not immediately. `cooldown_ms`/`on_motion` are deliberately **not** POST-able (config-file only). |
 | `record` | `record.*` + `{"active":1\|0}` + `{"clip":"...","seconds":N}` | Config keys apply on the recorder's next loop pass (no restart); `active` is an immediate manual start/stop override; `clip`/`seconds` triggers an independent one-shot on-demand fMP4 capture, not persisted. The POST returns once the clip is written; since v1.9.28 the capture no longer holds up other POSTs meanwhile, and a second clip while one is running is `rejected`. An accepted `{"active":1}` is not a promise that recording starts: if `record.min_free_mb` cannot be reached even by deleting every existing recording, the recorder refuses to open a segment, and the GET status object's `recording` stays `0` with `write_errors` incremented and `last_error` reading `min_free_mb=<N> unreachable (max <M>MB)` — see [Recording & Timelapse](Recording-Timelapse.md#free-space-pruning). |
+| `webtorrent` | `webtorrent.*` + `{"action":"share"\|"rotate"}` | `USE_WEBTORRENT` builds only. Every key except `share_key` applies live (`enabled` within a second, `tracker`/`tls_verify` at the reconnect). `share_key` is not POST-able (secret, file-only); the `share`/`rotate` actions handle it. See [Remote viewing](#remote-viewing-webtorrent-since-v1140-experimental). |
 | `timelapse` | `timelapse.*` | Applied on the timelapse thread's next loop pass, no restart. |
 
 ### Response body and status codes
@@ -559,6 +565,7 @@ shape, whatever the status:
 | `deferred` / `deferred_keys` | (2026-08-21) Of `changed`, the keys that were persisted but did **not** reach the running pipeline this request: `video<N>.*`/`sensor.*` graded per request (`rtsp_path` never, it is live), and since v1.9.20 every restart-only `audio.*`/`osd.*` key named in `caps.restart` — `deferred` is always the exact count, `deferred_keys` lists them (subject to `deferred_truncated`, same overflow contract as `applied`/`truncated`). A key absent from `deferred_keys` after a successful `changed` count on a `video`/`sensor` field DID apply live — see `caps.video_live` and [Rate Control Parameters](Rate-Control-Parameters.md#live-vs-restart-per-soc). The remaining sections (`image`, `motion`, `privacy`, `record`, `timelapse`, `daynight`, OSD items) are graded by the [section-by-section table](#section-by-section-behavior) above instead; `deferred` never lists them. |
 | `ignored` | (2026-08-22) Field names the request carried that this build did **not** apply — a typo, a key from another section, a key gated out of this binary, or one with no `/control` write path (`motion.on_motion`, `video<N>.imp_chn`, …). Fully prefixed (`"video1.quality_level"`). It changes no count and nothing about what was applied: `{"quality_lvl":7,"quality_level":5}` still applies the first key and still answers `200 accepted:1` — it now also says the second one went nowhere, instead of leaving that request looking like a clean success. (A body carrying *only* unknown keys was always visible as the `422` below; the mixed body, which is what a real client produces, was not.) Reports unknown **fields inside sections this build understands** — an unknown top-level section, an out-of-range stream/item index and an object-valued member are not fields and are not listed, so an empty array is not a promise that every name in the body was understood. |
 | `ignored_truncated` | Present (`true`) only if the `ignored` list is short — more names than the 512-byte buffer holds, or a name too long to carry. |
+| `errors` | Since v1.10.1. `{"<key>":<code>}`, present only when a key was refused, not applied, or will not take effect at the next start (e.g. `"video1.rotation":204`, `"webtorrent.enabled":601`). Changes no count and no status. The codes and their fixes: [error-codes.md](https://github.com/Lu-Fi/timps/blob/main/docs/ai/error-codes.md); table version in `caps.err_v`. |
 | `applied` | Per-key echo of the **effective** value wherever it differs from what was posted — i.e. after clamping. This is how a caller that posted `999` learns it got `255`, without re-`GET`ting the document. |
 | `truncated` | Present (`true`) only if more keys changed than the 512-byte echo holds; fall back to a `GET`. |
 | `reason` | Present only on the error answers below — the machine-readable discriminator, so a client never has to infer the case from the status line. |
@@ -596,6 +603,64 @@ is the `rejected > 0` branch of that same WebUI message, which degrades
 to a generic "HTTP 409" line until the WebUI is updated. Clients keying
 off `res.ok` or on `2xx` are unaffected — both cases were, and remain,
 non-`2xx`.
+
+## Remote viewing: `webtorrent` (since v1.14.0, experimental)
+
+Only in `USE_WEBTORRENT` builds. What the feature does, its requirements and
+limits: [Streaming Protocols](Streaming-Protocols.md#remote-viewing-webtorrent-share-link-experimental);
+the keys: [Configuration Reference](Configuration-Reference.md), section `webtorrent.*`.
+
+**POST** (same access rules as every POST):
+
+| Body | Effect | Reply member |
+| --- | --- | --- |
+| `{"webtorrent":{"enabled":1}}` / `0` | Starts/stops the tracker connections within a second; `0` also closes the running remote sessions. The first enable generates and saves a share key if none is set. | `"errors":{"webtorrent.enabled":601}` when WebRTC is not available |
+| `{"webtorrent":{"action":"share"}}` | Returns the current link (generates and saves a key first if none is set). | `"webtorrent":{"key":"<link key>","url":"<viewer_url>#key=<link key>"}` |
+| `{"webtorrent":{"action":"rotate"}}` | New key, written to `/etc/timps.conf` at once; every tracker leaves the old room and joins the new one within a second; running remote sessions are closed (LAN WHEP sessions stay). The old link stops working. | same as `share`, with the new key and link |
+
+A share/rotate that finds no usable key answers `"errors":{"webtorrent.share_key":606}`.
+The key is never in `GET /control`, the POST echo, `/events` or the log; only
+the `share`/`rotate` replies carry it.
+
+**GET** — the top-level `webtorrent` object:
+
+```json
+"webtorrent": {"enabled":1,"state":"on","error":0,
+  "tracker":"wss://tracker.openwebtorrent.com,wss://tracker.webtorrent.dev",
+  "stun_server":"stun.l.google.com","stun_port":19302,"tls_verify":1,
+  "viewer_url":"https://viewer.thingino.com/share.html","max_sessions":2,
+  "sessions":0,"audio":"pcmu","srflx_last":"<public ip:port>",
+  "trackers":[{"url":"wss://tracker.openwebtorrent.com","state":"announced","since":812,"last_error":0},
+              {"url":"wss://tracker.webtorrent.dev","state":"announced","since":811,"last_error":0}],
+  "counters":{"offers":3,"answered":3,"bad_auth":0,"replay":0,"full":0,"no_h264":0,
+              "oversize":0,"stun_fail":0,"malformed":0,"rate_limited":0,"failed":0}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `enabled`, `tracker`, `stun_server`, `stun_port`, `tls_verify`, `viewer_url`, `max_sessions` | The live keys (never `share_key`). |
+| `state` | `off`, `on` or `error`. |
+| `error` | `0`, or the 6xx code (below) for the feature as a whole. |
+| `sessions` | Remote viewers now. |
+| `audio` | What a remote viewer gets now: `pcmu`, `pcma`, `opus` or `none` (video only). |
+| `srflx_last` | The camera's public address from the last STUN answer; empty when none came. |
+| `trackers[]` | Per tracker: `url`, `state` (`connecting`/`announced`/`backoff`), `since` (seconds in that state), `last_error` (6xx, kept until the next success). |
+| `counters` | `offers`, `answered`, `bad_auth` (signed with another key, e.g. an old link), `replay`, `full` (no free slot), `no_h264`, `oversize`, `stun_fail`, `malformed`, `rate_limited`, `failed`. |
+
+**Error codes** (`webtorrent.error`, `trackers[].last_error`, POST `errors`):
+
+| Code | Meaning | Fix |
+| --- | --- | --- |
+| 601 | Enabled, but WebRTC is not available (`webrtc.enabled = 0`, no DTLS certificate, or `http.enabled = 0`). | Fix WebRTC; `webrtc.*` needs a restart. |
+| 602 | Tracker unreachable: DNS, TCP, TLS handshake, WebSocket upgrade, a URL that does not parse, or 75 s without any frame. | Outbound TCP 443 and DNS from the camera's network (IoT VLANs often block it). The other tracker usually still works. |
+| 603 | The tracker certificate did not verify (chain or host name). | Camera clock (NTP), CA bundle, proxy. `webtorrent.tls_verify = 0` only as a last resort. |
+| 604 | `tls_verify = 1` and `/etc/ssl/certs/ca-certificates.crt` cannot be read: the connection is refused, not made unverified. | An image with the CA bundle. |
+| 605 | `stun_server` does not resolve, or the last STUN query got no answer: that answer had no public (srflx) candidate, so a viewer behind NAT cannot connect. | Outbound UDP to the STUN server, or another server. |
+| 606 | `share_key` is not 8-26 characters 0x21-0x7e (no space), or a share/rotate found no usable key. | Set a valid key, or rotate. |
+| 607 | The tracker answered with a `failure reason`. | The reason is in the log. |
+
+Full table of every code, and where each appears: [error-codes.md](https://github.com/Lu-Fi/timps/blob/main/docs/ai/error-codes.md).
+Symptom-to-fix list: `docs/ai/troubleshooting.md` §4.3a.
 
 ## `GET /events` — Server-Sent Events push stream
 

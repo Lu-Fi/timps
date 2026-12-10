@@ -14,6 +14,7 @@ the code goes out of its way to get right.
 | MJPEG | 8880 (`/stream.mjpeg`, `/mjpeg`) | `multipart/x-mixed-replace` | MJPEG (piggyback or dedicated `jpeg.*` channel) | n/a | same as HTTP | same as HTTP |
 | Snapshot | 8880 (`/snapshot.jpg`) | single JPEG response | MJPEG | n/a | same as HTTP | same as HTTP |
 | SRT | 9000 | MPEG-TS over SRT, listener (default) or caller (`srt.mode`) | H.264/H.265 (PID `0x100`) | AAC only (PID `0x101`; video-only fallback for G.711) | `srt.streamid` (access) + `srt.passphrase` (AES) | SRT's own encryption |
+| WebTorrent share link (experimental, `USE_WEBTORRENT`) | none inbound; outbound `wss://` to public trackers | WebRTC (ICE-lite, DTLS-SRTP over UDP), signalling relayed by the trackers | H.264 only | PCMU (`audio.codec2`), or Opus in a `USE_STREAM_OPUS` build | the share key in the link | tracker `wss://` (certificate checked), media DTLS-SRTP |
 
 ## RTSP (`src/rtsp/rtsp.c` + `src/rtsp/rtp.c`)
 
@@ -305,6 +306,95 @@ Playing back a listener-mode camera:
 ```sh
 ffplay srt://<ip>:9000
 ```
+
+## Remote viewing (WebTorrent share link, experimental)
+
+**Since v1.14.0, experimental.** Watching a camera from outside the LAN
+without port forwarding, through a share link that opens
+`https://viewer.thingino.com/share.html` in a browser. The protocol, the
+room and the link format are those of raptor's `rwd`, which is the reference
+implementation; raptor offers the same share links, and the viewer page plays
+a timps camera unchanged.
+
+How it works: while the feature is on, the camera keeps one outbound `wss://`
+connection to each configured public WebTorrent tracker and announces a room
+derived from its share key. The viewer page joins the same room and sends an
+SDP offer signed with the key (HMAC-SHA256); the camera checks the signature
+before it parses the offer and answers through the tracker. The trackers relay
+only that offer and answer. The media then goes directly camera <-> browser
+over the same ICE-lite/DTLS-SRTP path as the LAN WHEP endpoint; the camera
+asks a STUN server for its public address (once per viewer) and sends
+hole-punch checks to the viewer's candidates.
+
+**Requirements**
+
+- A build with `USE_WEBTORRENT` (thingino Kconfig
+  `BR2_PACKAGE_TIMPS_WEBTORRENT`, default **n**; it implies `USE_WEBRTC`), see
+  [Building](Building.md#feature-flags-use_).
+- `webtorrent.enabled = 1` (default `0`) and WebRTC running: `webrtc.enabled`
+  not `0` and a DTLS certificate. Otherwise the feature reports error `601`.
+- The CA bundle `/etc/ssl/certs/ca-certificates.crt` in the image (the tracker
+  certificate is checked by default).
+- Outbound TCP 443 (trackers) and UDP (STUN, media) from the camera's network.
+  An IoT VLAN that blocks outbound TCP keeps the trackers unreachable (error
+  `602`).
+
+**How to use it**
+
+- **WebUI** (thingino timps preview page): the share button next to the stats
+  button opens the share panel: an on/off switch, the status, the link (hidden
+  until the eye button is clicked), copy, open, and **New link**. While sharing
+  is on, the live-view header shows a red **Sharing** badge and the share button
+  pulses red.
+- **`/control`** (same access rules as every POST):
+
+  ```sh
+  curl -s -X POST http://<ip>:8880/control -d '{"webtorrent":{"enabled":1}}'
+  curl -s -X POST http://<ip>:8880/control -d '{"webtorrent":{"action":"share"}}'
+  # -> ..."webtorrent":{"key":"<link key>","url":"https://viewer.thingino.com/share.html#key=<link key>"}
+  curl -s -X POST http://<ip>:8880/control -d '{"webtorrent":{"action":"rotate"}}'
+  ```
+
+  `share` returns the current link (a key is generated and saved at the first
+  enable or share). `rotate` makes a new key and link, closes the running
+  remote viewers and makes the old link stop working at once.
+  `webtorrent.enabled = 0` also closes the remote viewers. Status:
+  `GET /control` -> `webtorrent` (see
+  [HTTP /control API](HTTP-Control-API.md#remote-viewing-webtorrent-since-v1140-experimental)).
+
+**Privacy and security, plainly**
+
+- **The link is the only access control.** Whoever has it can watch while
+  sharing is on. Revoking a link means making a new one (`rotate`).
+- The trackers are third-party servers: they see the camera's public IP, the
+  room hash and the SDP (local and public IP addresses). The STUN server
+  (default `stun.l.google.com`) sees the public IP. Neither can derive the key
+  or forge a signed offer.
+- The key and the link are never written to the log and never shown in
+  `GET /control`; the key sits in `/etc/timps.conf` (`webtorrent.share_key`).
+  The link carries the key in the URL fragment, which browsers do not send to
+  the web server.
+
+**Limits**
+
+- Experimental. Tested on a T23 camera (OpenIMP) with the two default public
+  trackers and viewer.thingino.com in a browser on the same LAN: video, PCMU
+  audio, rotate, off/on. Not yet tested from a mobile network or behind a NAT
+  that needs the STUN (srflx) candidate.
+- No TURN relay: a symmetric NAT on either side (some mobile networks, CGNAT)
+  can prevent the direct path, with one on both sides it fails, and nothing
+  relays the media then.
+- IPv4 only. H.264 only: the stream the viewer page asks for (`video1`), or
+  the other stream when that one is not a running H.264 stream. No H.265.
+- Audio is PCMU from `audio.codec2 = pcmu` (the WebRTC default) or
+  `audio.codec = pcmu`; `audio.codec = pcma` gives video only. No talk-back.
+- At most `webtorrent.max_sessions` remote viewers (default `2`, max `4`), out
+  of the 4 WebRTC slots shared with LAN WHEP viewers; a further viewer is not
+  answered, nobody is evicted.
+
+For viewing inside the LAN or over a VPN, the WHEP endpoint, RTSP or the fMP4
+preview need no third-party servers. Troubleshooting and the 6xx error codes:
+`docs/ai/troubleshooting.md` §4.3a and `docs/ai/error-codes.md`.
 
 ## Codec support summary
 

@@ -6,11 +6,13 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-10
+
 ### Added
 
 - Remote viewing through public WebTorrent trackers, experimental, off at
-  build (`USE_WEBTORRENT`, implies `USE_WEBRTC`; no thingino Kconfig symbol
-  yet) and at run time (`webtorrent.enabled = 0`). The viewer page at
+  build (`USE_WEBTORRENT`, implies `USE_WEBRTC`; thingino Kconfig
+  `BR2_PACKAGE_TIMPS_WEBTORRENT`, default n) and at run time (`webtorrent.enabled = 0`). The viewer page at
   viewer.thingino.com plays a timps camera as it plays a raptor camera: same
   room hash, signed SDP (HMAC-SHA256), link format and `webtorrent.*` key names
   as raptor `rwd` c807eae. Media goes directly camera <-> browser over the
@@ -35,8 +37,14 @@ semantic versioning.
   fleet flags (no `USE_STREAM_OPUS`); with those flags a build without
   `USE_WEBTORRENT` has the same size as v1.13.5 (with `USE_STREAM_OPUS` the
   Opus answer below adds code to every WebRTC build). Tested on a host build
-  against a local tracker (`make test-wt`, `make test-wt-e2e`); not yet
-  on a camera, a public tracker or a mobile network.
+  against a local tracker (`make test-wt`, `make test-wt-e2e`) and on a T23
+  camera (OpenIMP) with tracker.openwebtorrent.com, tracker.webtorrent.dev and
+  viewer.thingino.com in a browser on the same network: video and PCMU audio,
+  rotate, off/on, shutdown 0.7 s. Not yet tested from a mobile network or
+  behind a NAT that needs the srflx candidate. A camera network that blocks
+  outbound TCP 443 (common for IoT VLANs) keeps the trackers unreachable
+  (error 602). The host candidate comes from the default route when the
+  tracker connection is local (proxy or tunnel).
 - WebRTC answers carry Opus when `audio.codec = opus` (`USE_STREAM_OPUS`
   builds), the offer has Opus and no G.711 source matches; before, such an
   audio m-section was answered with port 0. G.711 keeps priority, so WHEP
@@ -7559,7 +7567,8 @@ camera before fleet rollout.
   TrueType OSD, motion detection, RTSP-Digest / HTTP-Basic auth. Ingenic
   headers via the `ingenic-headers` submodule.
 
-[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.13.5...HEAD
+[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/Lu-Fi/timps/compare/v1.13.5...v1.14.0
 [1.13.5]: https://github.com/Lu-Fi/timps/compare/v1.13.4...v1.13.5
 [1.13.4]: https://github.com/Lu-Fi/timps/compare/v1.13.3...v1.13.4
 [1.13.3]: https://github.com/Lu-Fi/timps/compare/v1.13.2...v1.13.3
