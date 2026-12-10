@@ -250,6 +250,29 @@ static int stun_resolve(const char *host, int port, struct sockaddr_in *out)
     return 1;
 }
 
+/* The tracker socket's own address is loopback when the tracker is reached
+ * through a local proxy or tunnel; take the source address of the default
+ * route instead (no packet is sent by a UDP connect). */
+static void route_ip(const struct sockaddr_in *to, char *lip, size_t cap)
+{
+    struct sockaddr_in d, a;
+    socklen_t al = sizeof a;
+    if (to) d = *to;
+    else {
+        memset(&d, 0, sizeof d);
+        d.sin_family = AF_INET;
+        d.sin_port = htons(53);
+        d.sin_addr.s_addr = htonl(0x08080808);
+    }
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    if (connect(fd, (struct sockaddr *)&d, sizeof d) == 0 &&
+        getsockname(fd, (struct sockaddr *)&a, &al) == 0 && a.sin_addr.s_addr != htonl(INADDR_ANY) &&
+        (ntohl(a.sin_addr.s_addr) >> 24) != 127)
+        inet_ntop(AF_INET, &a.sin_addr, lip, cap);
+    close(fd);
+}
+
 /* The CA bundle (host: 121 certificates, ~360 KB heap) is parsed once per
  * verify mode and shared; outside g_wt.mx so GET /control does not wait. */
 static ms_tls_cctx *cc_get(int i, int *ca_missing)
@@ -533,6 +556,8 @@ static int trk_session(wt_trk *t)
     struct sockaddr_in stun;
     int have_stun = stun_resolve(sh, sport, &stun);
     if (!have_stun) LOGW(MOD, "STUN server %s:%d does not resolve", sh, sport);
+    if (!strncmp(lip, "127.", 4) || !strcmp(lip, "0.0.0.0"))
+        route_ip(have_stun ? &stun : NULL, lip, sizeof lip);
     int64_t stun_t = ms_now_us();
     t->stun_retry = 0;
 
