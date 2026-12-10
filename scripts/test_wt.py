@@ -152,7 +152,7 @@ check("reader: raw control char refused", run("jget", H(b'{"s":"a\nb"}'), "s") =
 check("reader: not an object", run("jget", H(b'["offer_id"]'), "offer_id") == "-")
 check("reader: truncated", run("jget", H(b'{"a":"b","offer_id":"x'), "offer_id") == "-")
 
-check("replay ring keeps the last 16", run("replay") == "ok")
+check("replay ring keeps the last WT_REPLAY_N", run("replay") == "ok")
 
 
 # --- WebSocket client against an independent server ---

@@ -14,6 +14,8 @@ usage: scripts/test_wt_e2e.py <timpsd-sim built with WebRTC + WebTorrent> [--aud
        offer lists Opus only (as share.js strips it), the answer must carry
        PCMU with the static PT 0; an offer listing PCMU under PT 96 gets 96.
   MODE none: no G.711 source, no Opus build: audio answered with port 0.
+  MODE pcma: audio.codec = pcma, no codec2: the viewer's offer has no PCMA,
+       so port 0; an offer listing PCMA (PT 8) gets PCMA.
   MODE opus: sim built with USE_STREAM_OPUS, audio.codec = opus, no codec2:
        the answer carries Opus.
   The sim only labels its audio sources, so this checks the negotiation, not
@@ -247,21 +249,35 @@ def main():
                 % (HTTP, cert, keyf, vid, vid, tr.port, stun.port, cfg_key))
         f.write("audio.enabled = 1\naudio.samplerate = 16000\nsim.audio = %s/a.aac\n"
                 "audio.codec = %s\naudio.codec2 = %s\n"
-                % (d, "opus" if AUDIO == "opus" else "aac", "pcmu" if AUDIO == "g711" else "none"))
+                % (d, {"opus": "opus", "pcma": "pcma"}.get(AUDIO, "aac"), "pcmu" if AUDIO == "g711" else "none"))
     logf = open(d + "/sim.log", "w")
     sim = subprocess.Popen([SIM, "-c", conf], stdout=logf, stderr=subprocess.STDOUT, cwd=d)
     print("sim pid %d, dir %s" % (sim.pid, d))
+    hole = socket.socket()                     # a tracker that never answers TLS
+    hole.bind(("127.0.0.1", 0))
+    hole.listen(4)
+    t_down = None
     try:
         run(tr, stun, conf, cfg_key)
+        control({"webtorrent": {"enabled": 1, "tracker": "wss://localhost:%d,wss://localhost:%d"
+                                % (tr.port, hole.getsockname()[1])}})
+        wait(lambda: len([t for t in control().get("webtorrent", {}).get("trackers", [])
+                          if t.get("state") == "announced"]) == 1, 10)
+        time.sleep(0.5)
     finally:
+        t_down = time.time()
         sim.send_signal(signal.SIGTERM)
         try:
             sim.wait(10)
         except subprocess.TimeoutExpired:
             sim.kill()
+        t_down = time.time() - t_down
         logf.close()
         tr.close()
+        hole.close()
     log = open(d + "/sim.log").read()
+    check("shutdown with a tracker hanging in the TLS handshake: %.2f s, no thread left" % t_down,
+          t_down < 1.5 and "still running at stop" not in log, t_down)
     keys = [eff_key(cfg_key), cfg_key] + run.extra_keys
     check("no share key and no link in the log", not any(k in log for k in keys) and "#key=" not in log,
           [k for k in keys if k in log])
@@ -345,7 +361,7 @@ def run(tr, stun, conf, cfg_key):
               re.search(r"m=audio [1-9]\d* UDP/TLS/RTP/SAVPF 111", rest) is not None and
               "a=rtpmap:111 opus/48000/2" in rest and "a=group:BUNDLE 0 1" in rest, rest)
     else:
-        check("answer: no G.711 source, no Opus -> audio port 0", re.search(r"m=audio 0 ", rest) is not None)
+        check("answer: no PCMU source, no Opus -> audio port 0 (%s)" % AUDIO, re.search(r"m=audio 0 ", rest) is not None)
     check("answer: no talk button (share.js /a=(sendrecv|recvonly)/)", not re.search(r"a=(sendrecv|recvonly)", asdp))
     check("answer: under 2 KB (%d bytes)" % len(asdp), len(asdp) < 2048)
     camport = int(re.search(r"m=video (\d+)", rest).group(1))
@@ -419,7 +435,7 @@ def run(tr, stun, conf, cfg_key):
     check("GET: counters", c.get("bad_auth") == 2 and c.get("replay") == 1 and c.get("full") == 1 and
           c.get("answered") == 1 and c.get("stun_fail") == 0, c)
     check("GET: srflx_last, sessions, audio", w.get("srflx_last", "").startswith("203.0.113.5:") and
-          w.get("sessions") == 1 and w.get("audio") == {"g711": "pcmu"}.get(AUDIO, AUDIO), w)
+          w.get("sessions") == 1 and w.get("audio") == {"g711": "pcmu", "pcma": "none"}.get(AUDIO, AUDIO), w)
     check("GET: no share key", key not in body and cfg_key not in body and "share_key" not in body)
 
     r = control({"webtorrent": {"action": "share"}})
@@ -438,19 +454,35 @@ def run(tr, stun, conf, cfg_key):
           evs == [("stopped", ih), ("started", nih)], evs)
     conf_txt = open(conf).read()
     check("rotate: new key persisted", ("webtorrent.share_key = " + nkey[5:]) in conf_txt)
+    gone = wait(lambda: control().get("webtorrent", {}).get("sessions") == 0, 3)
+    vu.settimeout(0.3)
+    req, txid = stun_req(camufrag + ":VWuf", campwd)
+    vu.sendto(req, ("127.0.0.1", camport))
+    late = None
+    end = time.time() + 1
+    while time.time() < end and late is None:
+        try:
+            pk, addr = vu.recvfrom(2048)
+            if pk[8:20] == txid:
+                late = pk
+        except socket.timeout:
+            pass
+    check("rotate: the old link's session is closed", gone and late is None)
     oid3 = new_oid()
     v.announce(nih, signed(key, oid3, sdp, 0), oid3)
     check("rotate: offer with the old key refused", v.answer(oid3, 2) is None)
     oid4 = new_oid()
-    sdp96 = sdp.replace("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n", "m=audio 9 UDP/TLS/RTP/SAVPF 111 96\r\n") \
-               .replace("a=rtpmap:111 opus/48000/2\r\n", "a=rtpmap:111 opus/48000/2\r\na=rtpmap:96 PCMU/8000\r\n")
+    xpt, xname = ("8", "PCMA") if AUDIO == "pcma" else ("96", "PCMU")
+    sdp96 = sdp.replace("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n", "m=audio 9 UDP/TLS/RTP/SAVPF 111 %s\r\n" % xpt) \
+               .replace("a=rtpmap:111 opus/48000/2\r\n", "a=rtpmap:111 opus/48000/2\r\na=rtpmap:%s %s/8000\r\n" % (xpt, xname))
     v.announce(nih, signed(nkey, oid4, sdp96, 0), oid4)
     m4 = v.answer(oid4, 8)
     a4 = (answer_ok(nkey, oid4, m4["answer"]["sdp"]) or "") if m4 else ""
     check("rotate: offer with the new key answered", bool(a4))
-    if AUDIO == "g711":
-        check("answer: PCMU offered under PT 96 -> PT 96", re.search(r"m=audio [1-9]\d* UDP/TLS/RTP/SAVPF 96\r\n", a4)
-              is not None and "a=rtpmap:96 PCMU/8000" in a4, a4[a4.find("m=audio"):])
+    if AUDIO in ("g711", "pcma"):
+        check("answer: %s offered under PT %s -> PT %s" % (xname, xpt, xpt),
+              re.search(r"m=audio [1-9]\d* UDP/TLS/RTP/SAVPF %s\r\n" % xpt, a4) is not None and
+              ("a=rtpmap:%s %s/8000" % (xpt, xname)) in a4, a4[a4.find("m=audio"):])
 
     r = control({"webtorrent": {"tls_verify": 1}})
     w = wait(lambda: (lambda w: w if w.get("trackers") and w["trackers"][0].get("last_error") in (603, 604)
@@ -466,6 +498,8 @@ def run(tr, stun, conf, cfg_key):
     stopped = wait(lambda: [m for m in cam_msgs(tr, t_off) if m.get("event") == "stopped"], 5)
     w = control().get("webtorrent", {})
     check("disable: leaves the room, state off", bool(stopped) and w.get("state") == "off" and w.get("trackers") == [], w)
+    check("disable: remote sessions closed",
+          bool(wait(lambda: control().get("webtorrent", {}).get("sessions") == 0, 3)), control().get("webtorrent"))
     r = control({"webtorrent": {"action": "nonsense"}})
     check("unknown action refused (409, 101)", r.get("errors", {}).get("webtorrent.action") == 101, r)
 

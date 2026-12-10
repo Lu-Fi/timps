@@ -183,18 +183,20 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(cmd, "replay")) {
-        wt_replay r;
-        memset(&r, 0, sizeof r);
+        static wt_replay r;
         uint8_t id[WT_ID_LEN];
-        for (int i = 0; i < 20; i++) {
-            memset(id, i, sizeof id);
+        enum { N = WT_REPLAY_N + 4 };
+        for (int i = 0; i < N; i++) {
+            memset(id, 0, sizeof id);
+            id[0] = (uint8_t)i; id[19] = 0x5a;
             if (wt_replay_has(&r, id)) { printf("dup %d\n", i); return 2; }
             wt_replay_add(&r, id);
         }
         int ok = 1;
-        for (int i = 0; i < 20; i++) {
-            memset(id, i, sizeof id);
-            ok &= wt_replay_has(&r, id) == (i >= 20 - WT_REPLAY_N);
+        for (int i = 0; i < N; i++) {
+            memset(id, 0, sizeof id);
+            id[0] = (uint8_t)i; id[19] = 0x5a;
+            ok &= wt_replay_has(&r, id) == (i >= N - WT_REPLAY_N);
         }
         printf("%s\n", ok ? "ok" : "bad");
         return ok ? 0 : 2;

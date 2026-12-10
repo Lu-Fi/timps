@@ -573,6 +573,7 @@ sim-wt:
 test-wt-e2e: sim-wt
 	@python3 scripts/test_wt_e2e.py ./$(BIN)-sim --audio=g711
 	@python3 scripts/test_wt_e2e.py ./$(BIN)-sim --audio=none
+	@python3 scripts/test_wt_e2e.py ./$(BIN)-sim --audio=pcma
 	$(MAKE) sim-wt BIN=$(BIN)-opus SIM_CFLAGS="-DUSE_STREAM_OPUS $(SIM_CFLAGS)"
 	@python3 scripts/test_wt_e2e.py ./$(BIN)-opus-sim --audio=opus; rc=$$?; rm -f $(BIN)-opus-sim; exit $$rc
 
