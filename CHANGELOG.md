@@ -25,14 +25,17 @@ semantic versioning.
   `webtorrent.max_sessions` (default 2) without evicting LAN viewers, and
   binary ids with a `0x00` byte. The link is the only access control; the
   trackers see the camera's public IP and the SDP, the STUN server the public
-  IP. Audio is G.711 from `audio.codec2 = pcmu` (static PT 0/8 in the answer,
-  as raptor; the relayed offer is stripped to Opus but the browser's full offer
-  has PCMU/PCMA), Opus only without a G.711 source in a `USE_STREAM_OPUS`
-  build. No TURN, IPv4 only, no talk-back. Status and counters in
-  `GET /control` (`webtorrent`), error codes 601-607 (`caps.err_v` 2).
-  About +30.7 KB code (`size` text) on T31 and T23 with the fleet flags; a
-  build without `USE_WEBTORRENT` has the same size as v1.13.5. Tested on a host
-  build against a local tracker (`make test-wt`, `make test-wt-e2e`); not yet
+  IP. Rotate and `enabled = 0` also close running remote sessions. Audio is
+  PCMU from `audio.codec2 = pcmu`, no libopus needed (the relayed offer is
+  stripped to Opus, the answer uses PT 0, which the viewer's browser offer has
+  because share.js prefers PCMU; PCMA is not in it); without PCMU, Opus in a
+  `USE_STREAM_OPUS` build. No TURN, IPv4 only, no talk-back. Status and
+  counters in `GET /control` (`webtorrent`), error codes 601-607
+  (`caps.err_v` 2). About +32.6 KB code (`size` text) on T31 and T23 with the
+  fleet flags (no `USE_STREAM_OPUS`); with those flags a build without
+  `USE_WEBTORRENT` has the same size as v1.13.5 (with `USE_STREAM_OPUS` the
+  Opus answer below adds code to every WebRTC build). Tested on a host build
+  against a local tracker (`make test-wt`, `make test-wt-e2e`); not yet
   on a camera, a public tracker or a mobile network.
 - WebRTC answers carry Opus when `audio.codec = opus` (`USE_STREAM_OPUS`
   builds), the offer has Opus and no G.711 source matches; before, such an

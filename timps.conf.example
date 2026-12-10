@@ -265,16 +265,17 @@ http.tls_key    = /etc/ssl/private/timps.key
 # What others see: the trackers see the camera's public IP, the room hash and
 # the SDP (local and public IPs); the STUN server sees the public IP. Neither
 # can derive the key or forge an offer (HMAC). The link is the ONLY access
-# control: whoever has it can watch while this is on. Revoke = rotate:
+# control: whoever has it can watch while this is on. Revoke = rotate (also
+# ends running remote sessions, as does enabled = 0):
 #   curl -X POST http://127.0.0.1:8880/control -d '{"webtorrent":{"action":"rotate"}}'
 # The link: {"webtorrent":{"action":"share"}} returns {"key":..,"url":..}.
 # Needs webrtc.enabled and the DTLS cert above. No TURN: a viewer behind a
 # symmetric NAT (some mobile networks) may not connect. Video is H264; audio
-# is G.711 from audio.codec2 = pcmu (or a pcmu/pcma audio.codec), no libopus
-# needed: the viewer relays an offer stripped to Opus, but its browser holds
-# the full offer with PCMU/PCMA, so the answer uses the static PT 0/8 (as
-# raptor). Without a G.711 source: Opus if built with USE_STREAM_OPUS and
-# audio.codec = opus, else video-only. No talk-back.
+# is PCMU from audio.codec2 = pcmu (or audio.codec = pcmu), no libopus needed:
+# the viewer relays an offer stripped to Opus, but its browser's full offer
+# has PCMU (share.js prefers it; not PCMA), so the answer uses PT 0. Without
+# PCMU: Opus if built with USE_STREAM_OPUS and audio.codec = opus, else
+# video-only. No talk-back.
 # All keys except share_key apply live through POST /control.
 # webtorrent.enabled      = 0
 # webtorrent.tracker      = wss://tracker.openwebtorrent.com,wss://tracker.webtorrent.dev
@@ -285,7 +286,7 @@ http.tls_key    = /etc/ssl/private/timps.key
 # webtorrent.tls_verify   = 1             # 0 = no tracker certificate check
                                           # (needs /etc/ssl/certs/ca-certificates.crt
                                           # when 1)
-# webtorrent.share_key    =               # 8..26 printable chars; empty =
+# webtorrent.share_key    =               # 8..26 chars 0x21..0x7e; empty =
                                           # generated once when enabled and
                                           # written here. Never shown by GET
                                           # /control or logged. The link key is

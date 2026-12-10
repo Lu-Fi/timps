@@ -997,7 +997,8 @@ WebRTC path above. Reference: `docs/ai/config-keys.md` §18a.
    `POST /control {"webtorrent":{"enabled":1}}` (live). The first enable
    generates and saves a share key.
 3. **Link:** `POST /control {"webtorrent":{"action":"share"}}` →
-   `{"key":..,"url":..}`. Revoke with `{"action":"rotate"}`. The link key is
+   `{"key":..,"url":..}`. Revoke with `{"action":"rotate"}` (also closes the
+   running remote sessions). The link key is
    `<4-char prefix>_<webtorrent.share_key>`, as raptor derives it.
 4. **Check:** `GET /control` → `webtorrent.state`, `webtorrent.trackers[]`,
    `webtorrent.counters`; troubleshooting §4.3a.
@@ -1011,10 +1012,11 @@ State plainly:
   Google) sees the public IP. They cannot derive the key or forge an offer.
 - No TURN: a symmetric NAT (some mobile networks, CGNAT) can prevent the
   direct path; nothing relays media.
-- Audio is G.711 from `audio.codec2 = pcmu` (the WebRTC default), no libopus
-  needed. The relayed offer is stripped to Opus, so the answer uses the static
-  PT 0/8, which the browser's full offer contains (raptor does the same).
-  Without a G.711 source: Opus if built, else video only. No talk-back.
+- Audio is PCMU from `audio.codec2 = pcmu` (the WebRTC default), no libopus
+  needed. The relayed offer is stripped to Opus; the answer uses the static
+  PT 0, which the browser's full offer has because share.js prefers PCMU. PCMA
+  is not in that offer, so `audio.codec = pcma` gives video only. Without PCMU:
+  Opus if built, else video only. No talk-back.
 - Differences from raptor `rwd` c807eae (wire format unchanged): both default
   trackers at once, WebSocket keepalive and re-announce, a fresh STUN query per
   viewer, repeated hole-punch checks, a persisted key, rotation that re-joins

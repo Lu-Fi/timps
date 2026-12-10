@@ -1554,7 +1554,7 @@ server sees the public IP. **The link is the only access control.**
 | `webtorrent.stun_server` | string[128] | `stun.l.google.com` | — | live (next offer / reconnect) | Asked for the camera's public address, once per offer, from the session's own socket. |
 | `webtorrent.stun_port` | int | `19302` | 1..65535 | live | |
 | `webtorrent.tls_verify` | bool | `1` | — | live (reconnect) | `1` = tracker certificate checked against `/etc/ssl/certs/ca-certificates.crt` with host name check; a missing bundle refuses the connection (604). `0` = no check: a network attacker then sees and could alter the SDP (IPs), but cannot learn the key or forge a signed offer. A value that is neither on nor off logs `... that is NO certificate check`. |
-| `webtorrent.share_key` | string[32] | `""` | 8..26 printable ASCII, else `error: 606` | **file-only**, or the share/rotate actions | **Secret.** Never in `GET /control`, the POST echo, `/events` or the log. Empty = 20 random `[a-zA-Z0-9]` generated at the first enable and written to `/etc/timps.conf` (raptor makes a new one at each start). The link key is raptor's 4-character prefix (an XOR fold of the key into `[a-z0-9]`) + `_` + this key, so the same configured key gives the same room and link on raptor and timps. |
+| `webtorrent.share_key` | string[32] | `""` | 8..26 characters 0x21..0x7e (no space), else `error: 606` | **file-only**, or the share/rotate actions | **Secret.** Never in `GET /control`, the POST echo, `/events` or the log. Empty = 20 random `[a-zA-Z0-9]` generated at the first enable and written to `/etc/timps.conf` (raptor makes a new one at each start). The link key is raptor's 4-character prefix (an XOR fold of the key into `[a-z0-9]`) + `_` + this key, so the same configured key gives the same room and link on raptor and timps. |
 | `webtorrent.viewer_url` | string[160] | `https://viewer.thingino.com/share.html` | — | live | Base of the link the share action returns: `<viewer_url>#key=<link key>` (the key rides in the URL fragment, which browsers do not send to the web server; the page's JavaScript reads it). |
 | `webtorrent.max_sessions` | int | `2` | 1..4 | live | Remote viewers at once, out of the 4 WebRTC slots shared with LAN WHEP. A further offer is not answered (`counters.full`); nobody is evicted. |
 
@@ -1565,8 +1565,10 @@ Actions (`POST /control`, same access rules as every POST):
   empty `share_key` is generated (and written) first.
 - `{"webtorrent":{"action":"rotate"}}` → new key, written to the file at once
   (not through the rate-limited persist), the old room left and the new one
-  joined on every tracker within a second, replay memory cleared; the reply
-  carries the new key and link. Old links stop working.
+  joined on every tracker within a second, replay memory cleared, and every
+  running remote session closed (LAN WHEP sessions stay); the reply carries the
+  new key and link. The old link then neither connects nor keeps a viewer.
+  `webtorrent.enabled = 0` closes the remote sessions too.
 
 `GET /control` (in `USE_WEBTORRENT` builds): `caps.webtorrent
 {available, enabled}` (`available` = WebRTC is up) and a `webtorrent` object
@@ -1582,16 +1584,33 @@ Limits to state plainly: no TURN (a symmetric NAT on either side, e.g. some
 mobile networks, can defeat the direct path), IPv4 only, H.264 only (stream
 `a=x-raptor-stream:1` = `video1`, falling back to the other stream when the
 chosen one is not a running H.264 stream), no talk-back (answers are
-`sendonly`), max 10 offers per second per tracker, offers up to 16 KB.
+`sendonly`), max 10 offers per second per tracker, tracker messages up to
+16 KB (the offer with its JSON escapes). Replay protection keeps the last 128
+answered and 128 refused `offer_id`s in RAM; an older one, or any after a
+restart, is answered again (the protocol has no timestamp). Such a replay gets
+a session slot for 30 s and the hole-punch packets, no media: the DTLS key
+behind the offer's fingerprint is the viewer's.
 
-Audio: G.711 from `audio.codec2 = pcmu` (the `USE_WEBRTC` default) or a
-`pcmu`/`pcma` `audio.codec`; no libopus needed. The viewer page relays an offer
-stripped to Opus only, but its browser validates the answer against its full
-local offer, where PCMU/PCMA are mandatory, so the answer uses the static
-payload type 0 (PCMU) / 8 (PCMA), or the offer's own PT when the relayed offer
-lists PCMU/PCMA (raptor `rwd_sdp.c` does the same). Without a G.711 source:
-Opus when `audio.codec = opus` in a `USE_STREAM_OPUS` build, else the audio
-m-section gets port 0 (video only).
+Hole punch targets: any IPv4 candidate of a signed offer except loopback,
+link-local, multicast/broadcast, `0.0.0.0/8`, the camera's own address and
+ports below 1024, so other LAN addresses are possible (a viewer on the LAN is
+a real peer): at most 16 targets x 25 STUN packets of ~100 bytes per offer.
+
+RAM: the CA bundle is parsed once while `tls_verify = 1` connections exist
+(host measurement, x86-64, 121 certificates: ~360 KB heap; not measured on a
+camera); per tracker connection the mbedTLS record buffers and a 16 KB message
+buffer; tracker threads have a 256 KB stack reservation each.
+
+Audio: PCMU from `audio.codec2 = pcmu` (the `USE_WEBRTC` default) or
+`audio.codec = pcmu`; no libopus needed. The viewer page relays a copy of its
+offer stripped to Opus only, but its browser validates the answer against its
+full local offer, which has PCMU (PT 0) and Opus because share.js prefers
+PCMU; PCMA is not in it. So the answer uses PCMU with the static PT 0, or the
+offer's own PT when the relayed offer lists PCMU/PCMA. A PCMA-only camera
+(`audio.codec = pcma`) gets audio only from a viewer whose relayed offer lists
+PCMA. Otherwise: Opus when `audio.codec = opus` in a `USE_STREAM_OPUS` build,
+else the audio m-section gets port 0 (video only, `webtorrent.audio = "none"`).
+For comparison, raptor `rwd` c807eae (`rwd_sdp.c:381-395`) answers G.711 only when the relayed m-line lists PT 0/8; a raptor build without Opus keeps its wire codec with a warning, a build with Opus answers Opus.
 
 ---
 
@@ -1714,7 +1733,7 @@ Every one maps to `USE_<X>=$(if $(BR2_PACKAGE_TIMPS_<X>),1,0)` in
 | `BR2_PACKAGE_TIMPS_TIMELAPSE` | **y** | — | `-DUSE_TIMELAPSE` | Periodic JPEG snapshots + pruning | `timelapse.available = 0`, WebUI hides the page. ~4 KB saved. |
 | `BR2_PACKAGE_TIMPS_TLS` | **y** | selects `BR2_PACKAGE_MBEDTLS` | `-DUSE_TLS` | `src/tls.c`: HTTPS on the HTTP port + RTSPS. Installs `/usr/bin/generate-timps-tls-certs.sh`. With `BR2_PACKAGE_THINGINO_UHTTPD_TLS=y` it also uncomments `http.https = 1` in the shipped `/etc/timps.conf`. | No HTTPS, no RTSPS. `BR2_PACKAGE_TIMPS_WEBRTC` becomes unselectable. `audio.talk_ws = 1` can never be satisfied. No cert generator, so `S95timps`'s fallback silently does nothing. |
 | `BR2_PACKAGE_TIMPS_WEBRTC` | **y** | depends on `TIMPS_TLS` **and** `TIMPS_CONTROL`; selects `BR2_PACKAGE_MBEDTLS_DTLS_SRTP` | `-DUSE_WEBRTC` (forces `USE_TLS`/`USE_CONTROL`) | `POST /webrtc/whep` ICE-lite + DTLS-SRTP, H.264 + G.711, max 4 sessions | `/webrtc/whep` not served (404); the `webrtc.*` keys are unknown. |
-| `BR2_PACKAGE_TIMPS_WEBTORRENT` | *(not in thingino yet; proposed **n**)* | proposed: depends on `TIMPS_WEBRTC`, selects `BR2_PACKAGE_CA_CERTIFICATES` | `-DUSE_WEBTORRENT` (forces `USE_WEBRTC`) | Remote viewing through WebTorrent trackers (§18a); about +30.7 KB code (`size` text) on T31/T23 with the fleet flags (unreleased measurement) | `caps.webtorrent` absent; `webtorrent.*` unknown. Until the symbol exists, build with `USE_WEBTORRENT=1` by hand. |
+| `BR2_PACKAGE_TIMPS_WEBTORRENT` | *(not in thingino yet; proposed **n**)* | proposed: depends on `TIMPS_WEBRTC`, selects `BR2_PACKAGE_CA_CERTIFICATES` | `-DUSE_WEBTORRENT` (forces `USE_WEBRTC`) | Remote viewing through WebTorrent trackers (§18a); about +32.6 KB code (`size` text) on T31/T23 with the fleet flags (unreleased measurement) | `caps.webtorrent` absent; `webtorrent.*` unknown. Until the symbol exists, build with `USE_WEBTORRENT=1` by hand. |
 | `BR2_PACKAGE_TIMPS_SRT` | **n** *(no `default` line at all)* | selects `BR2_PACKAGE_LIBSRT` | `-DUSE_SRT` | MPEG-TS over SRT | No SRT listener/caller; `srt.*` keys are inert. |
 | `BR2_PACKAGE_TIMPS_OSD_HINTING` | **n** | — | `-DUSE_OSD_HINTING` | Geometric OSD-text autohinter in the TTF rasterizer (~2.1 KB) | `osd.hinting` is the textbook "parses but does nothing": accepted, clamped, persisted, echoed, no visual change. `config.c` logs one WARN per session saying so. |
 | `BR2_PACKAGE_TIMPS_BACKCHANNEL` | **n** | — | `-DUSE_BACKCHANNEL` | ONVIF audio backchannel via native `IMP_AO` (no external `/bin/iac`); G.711 decode is pure C. Uncomments `audio.backchannel = 1` in the shipped config. | No talk-back; `audio.backchannel` inert; `caps.backchannel.available = 0`. |

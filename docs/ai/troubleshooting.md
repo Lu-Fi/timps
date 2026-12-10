@@ -1665,26 +1665,29 @@ ICE-lite/DTLS-SRTP path as WHEP. Check `GET /control` first:
 | --- | --- | --- |
 | `caps.webtorrent` absent | Built without `USE_WEBTORRENT`. | Rebuild. |
 | `webtorrent.state = "error"`, `error: 601` | WebRTC is not available: `webrtc.enabled = 0`, no DTLS certificate, or `http.enabled = 0` (WebRTC starts with the HTTP server). | Fix WebRTC first (§4.3). `webrtc.*` needs a restart. |
-| `error: 606` | `webtorrent.share_key` is not 8..26 printable characters. | Set a valid key, or `{"webtorrent":{"action":"rotate"}}`. |
+| `error: 606` | `webtorrent.share_key` is not 8..26 characters 0x21..0x7e (no space). | Set a valid key, or `{"webtorrent":{"action":"rotate"}}`. |
 | tracker `state: "backoff"`, `last_error: 602` | Tracker unreachable: DNS, TCP, TLS handshake, WebSocket upgrade, or silent for 75 s. Reconnects 1, 2, 4 .. 60 s plus jitter. | Check DNS and outbound 443 from the camera. One dead tracker is harmless while the other is `announced`. |
 | `last_error: 603` | The tracker certificate did not verify (wrong clock, intercepting proxy, outdated CA bundle). | Set the camera clock (NTP); update the image. `webtorrent.tls_verify = 0` is the last resort (exposes SDP and IPs to the network path, not the key). |
 | `last_error: 604` | `/etc/ssl/certs/ca-certificates.crt` missing and `tls_verify = 1`: refused on purpose. | Image with the CA bundle (`BR2_PACKAGE_CA_CERTIFICATES`). |
 | `last_error: 607` | The tracker sent a `failure reason` (logged as `<host> refused the announce: ...`). | Read the reason. |
 | Viewer: "waiting for camera", `counters.offers` does not grow | The viewer reached a tracker the camera is not on, or a different room. | Both default trackers configured and `announced`; the link key is the **effective** key (`<prefix>_<share_key>`) as `{"webtorrent":{"action":"share"}}` returns it. |
 | `counters.bad_auth` grows | Offers signed with another key: an old link after a rotate, or a typo in the key. | Send the current link. |
-| `counters.replay` grows | The same `offer_id` again (tracker resend or replay): refused. | Nothing; the viewer uses a fresh id per try. |
+| `counters.replay` grows | An `offer_id` among the last 128 answered or 128 refused again (tracker resend or replay): refused. Older ones are not remembered. | Nothing; the viewer uses a fresh id per try. |
 | `counters.full` grows | `webtorrent.max_sessions` remote viewers already, or all 4 WebRTC slots taken. No eviction. | Raise `webtorrent.max_sessions` (max 4) or close viewers. |
 | `counters.no_h264` grows | Neither video stream is a running H264 stream. | `videoN.codec = h264` on at least one stream. |
 | `counters.stun_fail` grows, tracker `last_error: 605`, `srflx_last` empty | No answer from `webtorrent.stun_server` within 3 x 300 ms. The answer then has the host candidate only. | Check outbound UDP to the STUN server; another server via `webtorrent.stun_server`/`stun_port`. |
 | Answered (`counters.answered` grows) but no picture, `<sid>: no ICE/DTLS completion within 30s` | The direct UDP path did not open. No TURN: a symmetric NAT on either side (some mobile networks, CGNAT) defeats the hole punch. | Try the viewer from another network; LAN/VPN users can use WHEP directly. |
-| Picture but no sound, `webtorrent.audio = "none"` | No G.711 source: `audio.codec2 = none` and `audio.codec` is `aac`. Remote audio is G.711 from `audio.codec2 = pcmu` (static PT 0 in the answer; the browser's full offer always has PCMU), or Opus in a `USE_STREAM_OPUS` build with `audio.codec = opus`. | `audio.codec2 = pcmu` (restart). Also check the viewer is unmuted. |
+| Picture but no sound, `webtorrent.audio = "none"` | No PCMU source: `audio.codec2 = none` with `audio.codec = aac`, or `audio.codec = pcma` (the viewer's offer has PCMU and Opus, not PCMA). Remote audio is PCMU from `audio.codec2 = pcmu` (static PT 0 in the answer; the browser's full offer has PCMU because share.js prefers it), or Opus in a `USE_STREAM_OPUS` build with `audio.codec = opus`. | `audio.codec2 = pcmu` with `audio.codec = aac`, or `audio.codec = pcmu` (restart). Also check the viewer is unmuted. |
 | No talk button | By design: answers are `sendonly`, no talk-back over WebRTC yet. | `/talk` on the LAN. |
 
 Privacy and access, to state plainly: the link is the only access control;
 whoever has it can watch while the feature is on. The trackers (third-party
 servers) see the camera's public IP, the room hash and the SDP (local and
 public IPs); the STUN server sees the public IP. Neither can derive the key or
-forge an offer. Revoke a link with `{"webtorrent":{"action":"rotate"}}`.
+forge an offer. Revoke a link with `{"webtorrent":{"action":"rotate"}}`; it
+also closes running remote sessions, as does `webtorrent.enabled = 0`. The
+camera sends hole-punch checks to the candidates of a signed offer, LAN
+addresses included (not its own address, not ports below 1024).
 
 ### 4.4 SRT
 
@@ -3149,22 +3152,24 @@ No message carries the share key or the link.
 | Message pattern | Level | Meaning | Action |
 | --- | --- | --- | --- |
 | `announced on %s` | I | Connected and in the room on that tracker. | |
-| `%s: unreachable` / `TLS handshake failed` / `no WebSocket upgrade` / `WebSocket accept key wrong` / `WebSocket upgrade timed out` / `connection closed` / `silent for 75 s` ` (retrying quietly)` | W | First failure after a working connection; later retries log at DEBUG. Error 602. | §4.3a |
+| `%s: unreachable` / `TLS setup failed` / `TLS handshake failed` / `no WebSocket upgrade` / `WebSocket accept key wrong` / `WebSocket upgrade timed out` / `out of memory` / `announce not sent` / `connection closed` / `silent for 75 s` ` (retrying quietly)` | W | First failure after a working connection; later retries log at DEBUG. Error 602. | §4.3a |
 | `%s: certificate not valid for this host (retrying quietly)` | W | Error 603. | §4.3a |
 | `%s: CA bundle /etc/ssl/certs/ca-certificates.crt missing, refusing an unverified connection (webtorrent.tls_verify = 0 overrides) (retrying quietly)` | W | Error 604. | §4.3a |
 | `%s: plain ws://, the tracker path is not encrypted` | W | A `ws://` tracker URL (local test tracker). | Use `wss://` outside a test. |
 | `tracker URL '%s' not usable (wss://host[:port][/path])` | W | Bad `webtorrent.tracker` entry. | Fix the list. |
-| `%s refused the announce: %s` | W | Tracker `failure reason`, error 607. | |
+| `%s refused the announce: %s (+%u)` | W | Tracker `failure reason`, error 607; rate-limited. | |
 | `STUN server %s:%d does not resolve` | W | DNS for `webtorrent.stun_server` failed; answers get no srflx candidate. | |
-| `no reply from the STUN server: answering with the host candidate only, remote viewers behind NAT will not connect (+%u)` | W | Rate-limited; `counters.stun_fail`. | §4.3a |
+| `no reply from the STUN server: answering with the host candidate only, remote viewers behind NAT may not connect (+%u)` | W | Rate-limited; `counters.stun_fail`, error 605; the address is resolved again within 30 s. | §4.3a |
 | `offer via %s rejected: not signed with the share key (+%u)` | W | Rate-limited; `counters.bad_auth`. | Old link or wrong key. |
 | `offer via %s not answered: %s (+%u)` | I | `webtorrent.max_sessions reached or no free WebRTC slot`, `no running H264 stream`, or `offer not usable`. | §4.3a |
 | `answered an offer via %s (session %s, %zu bytes)` | I | Answer sent; the WEBRTC lines of that session follow. | |
 | `answer via %s not sent` | W | The tracker connection broke while sending; the session is dropped. | |
 | `webtorrent.enabled = 1 needs WebRTC (webrtc.enabled and a DTLS certificate)` | W | Error 601. | §4.3 |
-| `webtorrent.share_key must be 8 to 26 printable characters` | W | Error 606. | |
+| `webtorrent.share_key must be 8 to 26 characters 0x21..0x7e` | W | Error 606. | |
+| `closed %d remote session(s): share key changed` / `remote viewing off` | I | Rotate or disable ended running remote viewers. | |
+| `share key not saved to the config file: the link changes after a restart` | W | The config file could not be written. | |
+| `tracker URL of %zu characters skipped (max 95) (+%u)` / `webtorrent.tracker lists no usable URL (+%u)` / `cannot start the tracker thread for %s (+%u)` | W/E | No tracker connection for that entry. | Fix `webtorrent.tracker`. |
 | `generated a share key (POST /control {"webtorrent":{"action":"share"}} returns the link)` | I | First enable with an empty key; the key was written to `/etc/timps.conf`. | |
-| `generated share key not saved to the config file: the link changes after a restart` | W | The config file could not be written. | |
 | `tracker settings changed, reconnecting` / `stopped` | I | Live change of `tracker`/`tls_verify`, or disabled. | |
 | `%d tracker thread(s) still running at stop` | W | A thread was in DNS or a TLS handshake at shutdown. | Ignore. |
 | `webtorrent: share key rotated` / `generated` | I | (`CTRL`) after the share/rotate action. | |

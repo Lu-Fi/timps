@@ -58,7 +58,7 @@ unrelated `bitrate` change does not repeat it.
 | 603 | `ERR_WT_TLS_VERIFY` | The tracker certificate did not verify (chain or host name). | Camera clock (NTP), CA bundle, proxy. `webtorrent.tls_verify = 0` as a last resort. |
 | 604 | `ERR_WT_CA_MISSING` | `tls_verify = 1` and `/etc/ssl/certs/ca-certificates.crt` cannot be read: the connection is refused, not made unverified. | Image with the CA bundle. |
 | 605 | `ERR_WT_STUN` | `webtorrent.stun_server` does not resolve, or the last offer's STUN query got no answer (3 x 300 ms): that answer had no srflx candidate, so a viewer behind NAT cannot connect. Counted in `webtorrent.counters.stun_fail`. Cleared by the next successful query. | Outbound UDP to the STUN server, or another server. |
-| 606 | `ERR_WT_KEY` | `webtorrent.share_key` is not 8..26 printable characters (feature `error`), or a share/rotate action found no usable key (POST reply, `"webtorrent.share_key":606`). | Set a valid key or rotate. |
+| 606 | `ERR_WT_KEY` | `webtorrent.share_key` is not 8..26 characters 0x21..0x7e (no space) (feature `error`), or a share/rotate action found no usable key (POST reply, `"webtorrent.share_key":606`). | Set a valid key or rotate. |
 | 607 | `ERR_WT_REFUSED` | The tracker answered with a `failure reason`. | The reason is in the log. |
 
 Reserved, no codes yet: **3xx** FrontCrop (`image.fcrop_*`, see
