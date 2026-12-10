@@ -1024,8 +1024,9 @@ State plainly:
   binary ids with a `0x00` byte handled (see the accuracy note in §12).
 - Tested on a host build against a local tracker (`make test-wt`,
   `make test-wt-e2e`) and on a T23 camera (OpenIMP) with the two public
-  trackers and viewer.thingino.com in a browser on the same network. Not yet
-  tested from a mobile network or behind a NAT that needs the srflx candidate.
+  trackers and viewer.thingino.com in a browser on the same network, and from a phone
+  on a mobile network (camera behind a home-router NAT that allows outbound
+  TCP 443 and UDP): the srflx candidate and the hole punch carried the session.
   A camera network that blocks outbound TCP 443 keeps the trackers
   unreachable (602).
 

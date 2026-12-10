@@ -77,6 +77,26 @@ not do.
   no NACK/FEC, no congestion control.
   *Availability:* all SoCs, vendor libimp and OpenIMP; build option `USE_WEBRTC`
   (Kconfig default y, needs TLS and CONTROL).
+* **Remote viewing via WebTorrent share links (optional, `USE_WEBTORRENT`,
+  since v1.14.0)** – a share link opens viewer.thingino.com, which meets the
+  camera on public WebTorrent trackers (tracker.openwebtorrent.com and
+  tracker.webtorrent.dev at once); the trackers relay only the HMAC-signed
+  offer and answer, the media goes directly camera <-> browser over the WebRTC
+  path above. Same protocol, room and link format as raptor's `rwd`, so the
+  viewer page plays a timps camera unchanged. The camera asks a STUN server for
+  its public address per viewer and sends hole-punch checks to the viewer's
+  candidates. Keys `webtorrent.*` (`enabled` default 0, `tracker`,
+  `stun_server`, `stun_port`, `tls_verify`, `share_key`, `viewer_url`,
+  `max_sessions` default 2); `{"webtorrent":{"action":"share"|"rotate"}}` on
+  `POST /control`; error codes 601-607. Audio PCMU from `audio.codec2`. Limits:
+  no TURN (a symmetric NAT on both sides fails), IPv4 only, H.264 only, no
+  talk-back; the camera needs outbound TCP 443 and UDP; the link is the only
+  access control and the trackers/STUN server see the camera's public IP.
+  Tested on a T23 (OpenIMP) with the public trackers, from a browser on the
+  same network and from a phone on a mobile network.
+  *Availability:* all SoCs with `USE_WEBRTC`, vendor libimp and OpenIMP; build
+  option `USE_WEBTORRENT` (Kconfig `BR2_PACKAGE_TIMPS_WEBTORRENT`, default n,
+  about +32.6 KB code on T31/T23), runtime default off.
 * **SRT output (optional, `USE_SRT`)** – MPEG-TS over SRT, as listener
   (`srt.mode = listener`, default, `ffplay srt://<ip>:9000`) or as caller
   (`srt.mode = caller` + `srt.host`, for cameras behind NAT, with its own
@@ -787,6 +807,11 @@ grey out what `caps` does not list.
 * Bridge CGIs under `/var/www/x/` (`timps-imp.cgi`, `timps-token.cgi`,
   `json-heartbeat.cgi`, `json-recordings.cgi`, `json-timelapse.cgi` …);
   ONVIF snapshot URLs (`/onvif/image.cgi`, `image1.cgi`) point to timps.
+* **Share button on the preview page** (`USE_WEBTORRENT` builds): next to the
+  stats button; opens the share panel (on/off switch, tracker status, link hidden
+  until clicked, copy, open, new link). While sharing is on, a red "Sharing"
+  badge sits in the live-view header and the share button pulses red. Toolbar
+  panels (stats, test pattern, share) scroll into view when opened.
 * **WebRTC capability check in the browser**: `preview.html` rebuilds the answer
   timps would send and tests it against a throwaway `RTCPeerConnection` –
   if the browser cannot handle it (Firefox only accepts Baseline), the
@@ -885,6 +910,7 @@ Package: `package/timps` – selected via *Streamer Packages → Streamer → ti
 | `BR2_PACKAGE_TIMPS_TIMELAPSE` | `USE_TIMELAPSE` | y | Timelapse (~4 KB) |
 | `BR2_PACKAGE_TIMPS_TLS` | `USE_TLS` | y | HTTPS + RTSPS (mbedTLS) |
 | `BR2_PACKAGE_TIMPS_WEBRTC` | `USE_WEBRTC` | y | WHEP endpoint (needs TLS + CONTROL) |
+| `BR2_PACKAGE_TIMPS_WEBTORRENT` | `USE_WEBTORRENT` | n | Remote viewing via WebTorrent share links (needs WEBRTC, selects CA certificates, ~32.6 KB) |
 | `BR2_PACKAGE_TIMPS_SRT` | `USE_SRT` | n | MPEG-TS over SRT (libsrt) |
 | `BR2_PACKAGE_TIMPS_STREAM_OPUS` | `USE_STREAM_OPUS` | n | Opus as `audio.codec` (libopus) |
 | `BR2_PACKAGE_TIMPS_BACKCHANNEL` | `USE_BACKCHANNEL` | n | ONVIF backchannel |
@@ -946,10 +972,13 @@ backed by this file, the other `docs/ai/` files or the source.
   T41 and C100, and experimentally for T32/T33 with OpenIMP, only (`Makefile` `PLATFORM`; the thingino package excludes
   A1). For any other SoC use a streamer that supports it (prudynt-t, raptor;
   check their own documentation).
-* **Browser viewing from outside the LAN.** WebRTC is LAN/VPN only: one host
-  candidate, no STUN/TURN, no IPv6, no NACK/FEC, no congestion control, at most
-  4 sessions, H.264 and G.711 only. Use a VPN, RTSP, or SRT in caller mode
-  (`USE_SRT`, Kconfig default n).
+* **Browser viewing from outside the LAN.** Plain WHEP is LAN/VPN only. Since
+  v1.14.0 a `USE_WEBTORRENT` build can be watched from outside through a
+  viewer.thingino.com share link, but only if the camera's network allows
+  outbound TCP 443 and UDP, without TURN (a symmetric NAT on both sides fails),
+  IPv4, H.264 and G.711 only, no NACK/FEC or congestion control, and the link
+  is the only access control. raptor offers the same share links. Otherwise use
+  a VPN, RTSP, or SRT in caller mode (`USE_SRT`, Kconfig default n).
 * **More than two video streams.** `MS_MAX_VSTREAM = 2`; `video2.*` is an
   unknown key.
 * **Pan/tilt.** timps drives no motors; that is `thingino-motors`.

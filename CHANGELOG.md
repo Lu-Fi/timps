@@ -19,9 +19,10 @@ semantic versioning.
 ### Changed
 
 - WebTorrent remote viewing is no longer labelled experimental (docs, wiki,
-  project page). Its test state is unchanged and stated in the docs: tested on a
-  T23 camera with the public trackers and a browser on the same network, not
-  yet from a mobile network.
+  project page). Since the v1.14.0 notes it was also tested from a phone on a
+  mobile network (T23 camera behind a home-router NAT with outbound TCP 443 and
+  UDP allowed): the STUN (srflx) candidate and the hole punch carried the
+  session. `docs/ai/feature-list.md` now lists the feature.
 
 ## [1.14.0] - 2026-12-10
 

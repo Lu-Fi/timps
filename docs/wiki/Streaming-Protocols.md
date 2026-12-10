@@ -377,10 +377,11 @@ hole-punch checks to the viewer's candidates.
 
 **Limits**
 
-- Experimental. Tested on a T23 camera (OpenIMP) with the two default public
-  trackers and viewer.thingino.com in a browser on the same LAN: video, PCMU
-  audio, rotate, off/on. Not yet tested from a mobile network or behind a NAT
-  that needs the STUN (srflx) candidate.
+- Tested on a T23 camera (OpenIMP) with the two default public trackers and
+  viewer.thingino.com, in a browser on the same LAN (video, PCMU audio, rotate,
+  off/on) and from a phone on a mobile network with the camera behind a
+  home-router NAT (the STUN/srflx candidate and the hole punch carried the
+  session).
 - No TURN relay: a symmetric NAT on either side (some mobile networks, CGNAT)
   can prevent the direct path, with one on both sides it fails, and nothing
   relays the media then.
