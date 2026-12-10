@@ -57,14 +57,18 @@ typedef struct {
 #define WRTC_FULL    429
 /* Same answer as webrtc_whep() plus a srflx candidate (STUN query on the
  * session socket) and hole-punch checks to the offer's candidates. Audio:
- * G.711 with the offer's PT, or the static PT 0/8 when the relayed offer lists
- * none (the viewer strips its relayed copy); Opus only without G.711. */
+ * G.711 with the offer's PT, or PCMU with the static PT 0 when the relayed
+ * offer lists none (the viewer strips its relayed copy; its browser's offer
+ * has PCMU); Opus only without that. Refused (404) once webrtc_stop() began. */
 int  webrtc_answer_remote(const char *offer, const char *local_ip, wrtc_remote *rm,
                           char *ans, int anscap, char *sid, int sidcap);
 int  webrtc_remote_sessions(void);
-/* What a remote answer now carries as audio: "pcmu"/"pcma" (audio.codec or
+/* End every remote session (rotate, disable); LAN WHEP sessions stay.
+ * Returns how many were asked to stop. */
+int  webrtc_close_remote(void);
+/* What a remote answer now carries as audio: "pcmu" (audio.codec or
  * audio.codec2), else "opus" (audio.codec = opus, USE_STREAM_OPUS), else
- * "none". */
+ * "none" (a PCMA source is not in the viewer's offer). */
 const char *webrtc_remote_audio(void);
 #endif
 

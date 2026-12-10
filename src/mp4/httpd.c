@@ -12,6 +12,9 @@
 #include "../clients.h"
 #ifdef USE_CONTROL
 #include "../control.h"
+#ifdef USE_WEBTORRENT
+#include "../webtorrent/wt_proto.h"   /* wt_wipe */
+#endif
 #include "../daynight.h"
 #include "../events.h"
 #endif
@@ -2447,6 +2450,9 @@ static void *conn_thread(void *arg)
                     if (prc == 0) control_response_begin();
                     http_send_ex(c,st,"application/json",cors,rb,rn);
                     if (prc == 0) control_response_end();
+#ifdef USE_WEBTORRENT
+                    if (cr.wt[0]) { wt_wipe(rb, sizeof rb); wt_wipe(cr.wt, sizeof cr.wt); }
+#endif
                 }
             }
             else if (!strncmp(path,"/events",7)) {

@@ -838,17 +838,20 @@ static int udp_bind_session(void)
 
 #ifdef USE_WEBTORRENT
 /* A candidate address becomes the destination of our checks, so an offer
- * must not aim them at the camera itself, at multicast/broadcast or at "this
- * network". Private ranges stay: a viewer on the same LAN is a real peer. */
-static int punch_addr_ok(uint32_t h)
+ * must not aim them at loopback, link-local, multicast/broadcast, "this
+ * network", the camera's own address (own), or a port below 1024. Other
+ * private addresses stay: a viewer on the same LAN is a real peer. */
+static int punch_addr_ok(uint32_t h, uint32_t own, int port)
 {
     return (h >> 24) != 0 && (h >> 24) != 127 && (h >> 16) != 0xA9FE &&
-           h < 0xE0000000u;
+           h < 0xE0000000u && h != own && port >= 1024;
 }
 
 /* IPv4 UDP component-1 candidates of the offer, any level, deduplicated */
-static void parse_punch(wrtc_session *s, const char *sdp)
+static void parse_punch(wrtc_session *s, const char *sdp, const char *local_ip)
 {
+    struct in_addr own = { 0 };
+    inet_pton(AF_INET, local_ip, &own);
     for (const char *p = sdp; p && *p; ) {
         if (!strncmp(p, "a=candidate:", 12)) {
             char line[256], fnd[33], tr[8], addr[64], typ[16];
@@ -859,7 +862,8 @@ static void parse_punch(wrtc_session *s, const char *sdp)
             if (sscanf(line, "%32s %d %7s %u %63s %d typ %15s", fnd, &comp, tr,
                        &prio, addr, &port, typ) == 7 &&
                 comp == 1 && !strcasecmp(tr, "udp") && port > 0 && port < 65536 &&
-                inet_pton(AF_INET, addr, &a) == 1 && punch_addr_ok(ntohl(a.s_addr))) {
+                inet_pton(AF_INET, addr, &a) == 1 &&
+                punch_addr_ok(ntohl(a.s_addr), ntohl(own.s_addr), port)) {
                 int dup = 0;
                 for (int i = 0; i < s->npunch; i++)
                     if (s->punch[i].sin_addr.s_addr == a.s_addr &&
@@ -1069,14 +1073,12 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
             bundle_has(&off, vm->mid) && bundle_has(&off, am->mid))
             apt = pick_g711_pt(am, acodec);
 #ifdef USE_WEBTORRENT
-        /* The viewer page strips the copy it relays to Opus only, but its
-         * browser holds the full offer, where PCMU (0) and PCMA (8) are
-         * mandatory: the static payload type is valid there (raptor does
-         * the same). */
-        if (rm && apt < 0 && (acodec == MS_AC_PCMU || acodec == MS_AC_PCMA) &&
-            strstr(am->proto, "SAVP") &&
+        /* The viewer page relays a copy of its offer stripped to Opus, but
+         * its browser holds the full offer, which has PCMU (0) because
+         * share.js prefers it; PCMA is not in it. So PCMU only. */
+        if (rm && apt < 0 && acodec == MS_AC_PCMU && strstr(am->proto, "SAVP") &&
             bundle_has(&off, vm->mid) && bundle_has(&off, am->mid))
-            apt = acodec == MS_AC_PCMA ? 8 : 0;
+            apt = 0;
 #endif
 #ifdef USE_STREAM_OPUS
         /* without a G.711 match: audio.codec = opus as is */
@@ -1131,7 +1133,7 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
     if (rm) {
         s->remote = 1;
         memcpy(s->rpwd, rpwd, sizeof s->rpwd);
-        parse_punch(s, offer);
+        parse_punch(s, offer, local_ip);
         rm->audio = s->have_audio;
     }
 #endif
@@ -1352,11 +1354,35 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
     return answer_offer(offer, local_ip, req_chn, agent, ans, anscap, sid, sidcap, NULL);
 }
 
+/* remote offers in answer_offer(); webrtc_stop() waits for them */
+static int g_inflight, g_stopping;
+
 int webrtc_answer_remote(const char *offer, const char *local_ip, wrtc_remote *rm,
                          char *ans, int anscap, char *sid, int sidcap)
 {
-    if (!g_dtls_ctx) return 404;
-    return answer_offer(offer, local_ip, -1, "webtorrent", ans, anscap, sid, sidcap, rm);
+    pthread_mutex_lock(&g_mx);
+    int ok = g_dtls_ctx && !g_stopping;
+    if (ok) g_inflight++;
+    pthread_mutex_unlock(&g_mx);
+    if (!ok) return 404;
+    int rc = answer_offer(offer, local_ip, -1, "webtorrent", ans, anscap, sid, sidcap, rm);
+    pthread_mutex_lock(&g_mx);
+    g_inflight--;
+    pthread_mutex_unlock(&g_mx);
+    return rc;
+}
+
+int webrtc_close_remote(void)
+{
+    int n = 0;
+    pthread_mutex_lock(&g_mx);
+    for (int i = 0; i < WEBRTC_MAX_SESSIONS; i++)
+        if (g_sess[i].used && g_sess[i].remote && g_sess[i].run) {
+            g_sess[i].run = 0;           /* the session thread releases it */
+            n++;
+        }
+    pthread_mutex_unlock(&g_mx);
+    return n;
 }
 
 int webrtc_remote_sessions(void)
@@ -1373,9 +1399,10 @@ const char *webrtc_remote_audio(void)
 {
     int ac = MS_AC_NONE, a2 = MS_AC_NONE, r, ch;
     if (!hub_get_audio(&ac, &r, &ch)) ac = MS_AC_NONE;
-    if (ac == MS_AC_PCMU || ac == MS_AC_PCMA) return ac == MS_AC_PCMA ? "pcma" : "pcmu";
-    if (hub_get_audio2(&a2, &r, &ch) && (a2 == MS_AC_PCMU || a2 == MS_AC_PCMA))
-        return a2 == MS_AC_PCMA ? "pcma" : "pcmu";
+    /* the viewer's offer has PCMU, not PCMA (see answer_offer) */
+    if (ac == MS_AC_PCMU) return "pcmu";
+    if (ac != MS_AC_PCMA && hub_get_audio2(&a2, &r, &ch) && a2 == MS_AC_PCMU)
+        return "pcmu";
 #ifdef USE_STREAM_OPUS
     if (ac == MS_AC_OPUS) return "opus";
 #endif
@@ -1445,6 +1472,11 @@ void webrtc_start(const ms_config *cfg)
 void webrtc_stop(void)
 {
     if (!g_dtls_ctx) return;
+#ifdef USE_WEBTORRENT
+    pthread_mutex_lock(&g_mx);
+    g_stopping = 1;              /* no new remote offer from here on */
+    pthread_mutex_unlock(&g_mx);
+#endif
     for (int i = 0; i < WEBRTC_MAX_SESSIONS; i++) g_sess[i].run = 0;
     int live = 0;
     /* 1 s: a session thread's longest blocking wait is the 250 ms pre-DTLS
@@ -1452,6 +1484,13 @@ void webrtc_stop(void)
      * teardown after this. */
     for (int w = 0; w < 100; w++) {
         live = 0;
+#ifdef USE_WEBTORRENT
+        /* an offer still in answer_offer() may yet start a session */
+        pthread_mutex_lock(&g_mx);
+        live = g_inflight;
+        for (int i = 0; i < WEBRTC_MAX_SESSIONS; i++) g_sess[i].run = 0;
+        pthread_mutex_unlock(&g_mx);
+#endif
         for (int i = 0; i < WEBRTC_MAX_SESSIONS; i++) live += g_sess[i].used;
         if (!live) break;
         usleep(10000);

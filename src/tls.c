@@ -388,6 +388,7 @@ void ms_tls_close(ms_tls_conn *c)
 #endif
 
 struct ms_tls_cctx {
+    int                      verify;
     mbedtls_ssl_config       conf;
     mbedtls_x509_crt         ca;
     mbedtls_entropy_context  entropy;
@@ -415,6 +416,7 @@ ms_tls_cctx *ms_tls_cctx_new(int verify, const char *ca_file, int *ca_missing)
                                     MBEDTLS_SSL_PRESET_DEFAULT) != 0)
         goto fail;
     mbedtls_ssl_conf_rng(&c->conf, mbedtls_ctr_drbg_random, &c->drbg);
+    c->verify = verify;
     if (verify) {
         /* fail closed: a missing bundle is not a reason to trust anyone */
         if (mbedtls_x509_crt_parse_file(&c->ca, ca_file) < 0 || !c->ca.raw.len) {
@@ -443,7 +445,7 @@ void ms_tls_cctx_free(ms_tls_cctx *c)
 }
 
 ms_tls_conn *ms_tls_connect(ms_tls_cctx *cc, int fd, const char *host,
-                            int timeout_ms, int *verify_failed)
+                            int timeout_ms, const volatile int *stop, int *verify_failed)
 {
     *verify_failed = 0;
     ms_tls_conn *c = calloc(1, sizeof *c);
@@ -460,14 +462,17 @@ ms_tls_conn *ms_tls_connect(ms_tls_cctx *cc, int fd, const char *host,
     int r;
     while ((r = hs_step(&c->ssl)) != 0) {
         if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
-                mbedtls_ssl_get_verify_result(&c->ssl) != 0)
+            /* VERIFY_NONE still records flags: only a checking context can
+             * have failed on the certificate */
+            if (cc->verify && (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
+                               mbedtls_ssl_get_verify_result(&c->ssl) != 0))
                 *verify_failed = 1;
             LOGD(MOD, "client handshake with %s failed (-0x%x)", host, -r);
             goto fail;
         }
         int64_t left = deadline - ms_now_us();
-        if (left <= 0) goto fail;
+        if (left <= 0 || (stop && *stop)) goto fail;
+        if (left > 200000) left = 200000;            /* see a stop within 200 ms */
         struct pollfd p = { .fd = fd, .revents = 0,
                             .events = (r == MBEDTLS_ERR_SSL_WANT_WRITE) ? POLLOUT : POLLIN };
         int pr = poll(&p, 1, (int)(left / 1000) + 1);

@@ -34,10 +34,11 @@ typedef struct ms_tls_cctx ms_tls_cctx;
 ms_tls_cctx *ms_tls_cctx_new(int verify, const char *ca_file, int *ca_missing);
 void         ms_tls_cctx_free(ms_tls_cctx *cc);
 /* Handshake on a connected socket, with SNI and (verify) the certificate and
- * host name check. NULL on failure, *verify_failed = 1 when the certificate
- * was the reason. The caller still owns fd. */
+ * host name check. NULL on failure or when *stop becomes set (checked every
+ * 200 ms), *verify_failed = 1 when the certificate was the reason. The
+ * caller still owns fd. */
 ms_tls_conn *ms_tls_connect(ms_tls_cctx *cc, int fd, const char *host,
-                            int timeout_ms, int *verify_failed);
+                            int timeout_ms, const volatile int *stop, int *verify_failed);
 /* ms_tls_read() for a client: a TLS 1.3 session ticket is not an error */
 int          ms_tls_cread(ms_tls_conn *c, void *buf, int len);
 #endif

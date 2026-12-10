@@ -6,6 +6,12 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+void wt_wipe(void *p, size_t n)
+{
+    volatile uint8_t *v = (volatile uint8_t *)p;
+    while (n--) *v++ = 0;
+}
+
 int wt_random(void *p, size_t n)
 {
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -97,8 +103,9 @@ void wt_auth_tag(const char *key, const char *dir, const uint8_t oid[WT_ID_LEN],
     size_t ol[2] = { 64, 32 };
     wt_sha256(op, ol, 2, mac);
     hex_of(mac, 32, out);
-    memset(k, 0, sizeof k);
-    memset(pad, 0, sizeof pad);
+    wt_wipe(k, sizeof k);
+    wt_wipe(pad, sizeof pad);
+    wt_wipe(inner, sizeof inner);
 }
 
 int wt_auth_ok(const char *key, const uint8_t oid[WT_ID_LEN], const char *sdp,

@@ -1115,25 +1115,14 @@ int control_apply_json(const char *json, ctrl_result *res)
         if (get_val(sb, se, "action", v, sizeof v)){
             int rot = !strcmp(v,"rotate");
             if (rot || !strcmp(v,"share")){
-                char nk[32];
-                config_str_lock();
-                int have = g_cfg.webtorrent.share_key[0] != 0;
-                config_str_unlock();
-                int ok = 1;
-                if (rot || !have){
-                    ok = wt_new_key(nk) == 0;
-                    if (ok){
-                        const char *k[1] = { "webtorrent.share_key" }, *kv[1] = { nk };
-                        config_str_lock();
-                        memcpy(g_cfg.webtorrent.share_key, nk, sizeof nk);
-                        config_str_unlock();
-                        if (!g_cfg_path || !g_cfg_path[0] ||
-                            config_write_keys(g_cfg_path, k, kv, 1) != 0)
-                            sc.nopersist++;
-                        memset(nk, 0, sizeof nk);
-                        sc.chg++;
-                        LOGI(MOD,"webtorrent: share key %s", rot ? "rotated" : "generated");
-                    }
+                /* share makes a key only when none is set; rotate always.
+                 * wt_tick() then re-joins and ends the old link's sessions. */
+                int kr = wt_key_make(rot);
+                int ok = kr >= 0;
+                if (kr == 0 || kr == 2){
+                    if (kr == 2) sc.nopersist++;
+                    sc.chg++;
+                    LOGI(MOD,"webtorrent: share key %s", rot ? "rotated" : "generated");
                     wt_tick();
                 }
                 if (ok && res && wt_share_json(res->wt, sizeof res->wt) < 0) ok = 0;

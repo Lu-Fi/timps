@@ -11,6 +11,7 @@
 #include "../webrtc/webrtc.h"
 
 #include <mbedtls/sha256.h>
+#include <mbedtls/platform_util.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +41,12 @@
 #define WT_RATE_PER_S     10
 #define WT_ANS_CAP        4096
 #define WT_CA_FILE        "/etc/ssl/certs/ca-certificates.crt"
+/* longest blocking step between two stop checks */
+#define WT_SLICE_MS       200
+/* STUN server address: re-resolved after this, or sooner after a failure */
+#define WT_STUN_TTL_S     300
+#define WT_STUN_RETRY_S   30
+#define zeroize(p, n)     mbedtls_platform_zeroize((p), (n))
 
 enum { TS_CONNECTING, TS_ANNOUNCED, TS_BACKOFF };
 static const char *const ts_name[] = { "connecting", "announced", "backoff" };
@@ -60,6 +67,7 @@ typedef struct {
     int64_t     rl_t0;
     int         rl_n;
     int         quiet;         /* connect failures already reported */
+    int         stun_retry;    /* the last STUN query failed */
 } wt_trk;
 
 typedef struct {
@@ -80,7 +88,8 @@ static struct {
     int             stun_port;
     unsigned        stun_gen;
     int             max_sessions;
-    wt_replay       replay;
+    wt_replay       replay;          /* answered offer_ids */
+    wt_replay       refused;         /* authenticated but not answered */
     char            srflx_last[24];
     wt_counters     n;
     ms_tls_cctx    *cc[2];
@@ -118,14 +127,16 @@ static void trk_set(wt_trk *t, int st, int err)
 
 /* ---------------- transport ---------------- */
 
-typedef struct { int fd; ms_tls_conn *tls; } trk_io;
+typedef struct { int fd; ms_tls_conn *tls; volatile int *stop; } trk_io;
 
+/* waits at most WT_SLICE_MS per call, so every read loop sees a stop */
 static int io_rd(void *ctx, void *b, int n, int timeout_ms)
 {
     trk_io *x = (trk_io *)ctx;
+    if (*x->stop) return -1;
     if (!(x->tls && ms_tls_pending(x->tls) > 0)) {
         struct pollfd p = { .fd = x->fd, .events = POLLIN, .revents = 0 };
-        int pr = poll(&p, 1, timeout_ms);
+        int pr = poll(&p, 1, timeout_ms < WT_SLICE_MS ? timeout_ms : WT_SLICE_MS);
         if (pr == 0 || (pr < 0 && errno == EINTR)) return 0;
         if (pr < 0) return -1;
     }
@@ -203,7 +214,7 @@ static int tcp_connect(wt_trk *t, const char *host, int port)
             r = -1;
             while (!t->stop && ms_now_us() < end) {
                 struct pollfd p = { .fd = fd, .events = POLLOUT, .revents = 0 };
-                int pr = poll(&p, 1, 500);
+                int pr = poll(&p, 1, WT_SLICE_MS);
                 if (pr > 0) {
                     int err = 0;
                     socklen_t el = sizeof err;
@@ -239,14 +250,24 @@ static int stun_resolve(const char *host, int port, struct sockaddr_in *out)
     return 1;
 }
 
+/* The CA bundle (host: 121 certificates, ~360 KB heap) is parsed once per
+ * verify mode and shared; outside g_wt.mx so GET /control does not wait. */
 static ms_tls_cctx *cc_get(int i, int *ca_missing)
 {
     *ca_missing = 0;
     pthread_mutex_lock(&g_wt.mx);
-    if (!g_wt.cc[i]) g_wt.cc[i] = ms_tls_cctx_new(i, WT_CA_FILE, ca_missing);
     ms_tls_cctx *c = g_wt.cc[i];
     if (c) g_wt.cc_refs[i]++;
     pthread_mutex_unlock(&g_wt.mx);
+    if (c) return c;
+    ms_tls_cctx *n = ms_tls_cctx_new(i, WT_CA_FILE, ca_missing);
+    if (!n) return NULL;
+    pthread_mutex_lock(&g_wt.mx);
+    if (!g_wt.cc[i]) { g_wt.cc[i] = n; n = NULL; }
+    c = g_wt.cc[i];
+    g_wt.cc_refs[i]++;
+    pthread_mutex_unlock(&g_wt.mx);
+    ms_tls_cctx_free(n);
     return c;
 }
 
@@ -288,6 +309,7 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     static ms_ratelog rl_auth = MS_RATELOG_INIT, rl_fail = MS_RATELOG_INIT;
     unsigned muted;
     uint8_t oid[WT_ID_LEN], vpid[WT_ID_LEN], ih[WT_ID_LEN];
+    if (t->stop) return;
     CNT(offers);
     int64_t now = ms_now_us();
     if (now - t->rl_t0 >= 1000000) { t->rl_t0 = now; t->rl_n = 0; }
@@ -314,7 +336,8 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     memcpy(ih, g_wt.ih, sizeof ih);
     memcpy(pid, g_wt.peer_id, sizeof pid);
     int maxs = g_wt.max_sessions;
-    int seen = wt_replay_has(&g_wt.replay, oid);
+    unsigned gen = g_wt.key_gen;
+    int seen = wt_replay_has(&g_wt.replay, oid) || wt_replay_has(&g_wt.refused, oid);
     if (seen) g_wt.n.replay++;
     pthread_mutex_unlock(&g_wt.mx);
     if (seen) goto out;
@@ -333,10 +356,6 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
                  host, muted);
         goto out;
     }
-    pthread_mutex_lock(&g_wt.mx);
-    wt_replay_add(&g_wt.replay, oid);
-    pthread_mutex_unlock(&g_wt.mx);
-
     char st[4];
     int stream = -1;
     if (!wt_sdp_take_attr(sdp, "x-raptor-stream", st, sizeof st) &&
@@ -353,7 +372,10 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     int rc = ans ? webrtc_answer_remote(sdp, lip, &rm, ans, WT_ANS_CAP - 96, sid, sizeof sid)
                  : 503;
     pthread_mutex_lock(&g_wt.mx);
-    if (rm.srflx_ok == 0) { g_wt.n.stun_fail++; t->last_err = ERR_WT_STUN; }
+    /* refusals in their own ring: they must not push answered ids out */
+    wt_replay_add(rc == 201 ? &g_wt.replay : &g_wt.refused, oid);
+    int stale = g_wt.key_gen != gen;
+    if (rm.srflx_ok == 0) { g_wt.n.stun_fail++; t->last_err = ERR_WT_STUN; t->stun_retry = 1; }
     if (rm.srflx_ok == 1) {
         memcpy(g_wt.srflx_last, rm.srflx, sizeof g_wt.srflx_last);
         if (t->last_err == ERR_WT_STUN) t->last_err = 0;
@@ -364,7 +386,12 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     pthread_mutex_unlock(&g_wt.mx);
     if (rm.srflx_ok == 0 && ms_ratelog_due(&rl_fail, &muted))
         LOGW(MOD, "no reply from the STUN server: answering with the host "
-                  "candidate only, remote viewers behind NAT will not connect (+%u)", muted);
+                  "candidate only, remote viewers behind NAT may not connect (+%u)", muted);
+    if (rc == 201 && (stale || t->stop)) {
+        /* the key was rotated or the feature stopped meanwhile */
+        webrtc_delete(sid);
+        goto out;
+    }
     if (rc != 201) {
         if (ms_ratelog_due(&rl_fail, &muted))
             LOGI(MOD, "offer via %s not answered: %s (+%u)", host,
@@ -403,7 +430,7 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     }
 out:
     pthread_mutex_unlock(&g_offer_mx);
-    memset(key, 0, sizeof key);
+    zeroize(key, sizeof key);
     free(js);
     free(ans);
     free(sdp);
@@ -418,10 +445,13 @@ static void trk_message(wt_trk *t, wt_ws *ws, int len, const char *host,
         return;
     }
     if ((v = wt_json_member(m, e, "failure reason", &ve))) {
+        static ms_ratelog rl = MS_RATELOG_INIT;
+        unsigned muted;
         char r[96];
         int n = wt_json_str(v, ve, r, sizeof r);
         for (int i = 0; i < n; i++) if (r[i] < ' ' || r[i] > '~') r[i] = '?';
-        LOGW(MOD, "%s refused the announce: %s", host, n > 0 ? r : "?");
+        if (ms_ratelog_due(&rl, &muted))
+            LOGW(MOD, "%s refused the announce: %s (+%u)", host, n > 0 ? r : "?", muted);
         trk_set(t, TS_ANNOUNCED, ERR_WT_REFUSED);
     }
     if ((v = wt_json_member(m, e, "interval", &ve))) {
@@ -443,13 +473,14 @@ static int trk_session(wt_trk *t)
         return -1;
     }
     trk_set(t, TS_CONNECTING, -1);
-    trk_io io = { -1, NULL };
+    trk_io io = { -1, NULL, &t->stop };
     wt_ws ws;
     memset(&ws, 0, sizeof ws);
     const char *why = NULL;
     int err = ERR_WT_TRACKER;
 
     io.fd = tcp_connect(t, host, port);
+    if (t->stop) goto done;
     if (io.fd < 0) { why = "unreachable"; goto done; }
     if (tls) {
         cci = t->verify ? 1 : 0;
@@ -462,7 +493,8 @@ static int trk_session(wt_trk *t)
             if (ca_missing) err = ERR_WT_CA_MISSING;
             goto done;
         }
-        io.tls = ms_tls_connect(cc, io.fd, host, WT_CONNECT_MS, &vf);
+        io.tls = ms_tls_connect(cc, io.fd, host, WT_CONNECT_MS, &t->stop, &vf);
+        if (t->stop) goto done;
         if (!io.tls) {
             why = vf ? "certificate not valid for this host" : "TLS handshake failed";
             if (vf) err = ERR_WT_TLS_VERIFY;
@@ -475,6 +507,7 @@ static int trk_session(wt_trk *t)
     else snprintf(hosthdr, sizeof hosthdr, "%s:%d", host, port);
     wt_io wio = { &io, io_rd, io_wr };
     int hr = wt_ws_handshake(&wio, hosthdr, path, WT_CONNECT_MS);
+    if (t->stop) goto done;
     if (hr) {
         why = hr == -3 ? "WebSocket accept key wrong" : hr == -2 ? "no WebSocket upgrade"
                        : "WebSocket upgrade timed out";
@@ -500,6 +533,8 @@ static int trk_session(wt_trk *t)
     struct sockaddr_in stun;
     int have_stun = stun_resolve(sh, sport, &stun);
     if (!have_stun) LOGW(MOD, "STUN server %s:%d does not resolve", sh, sport);
+    int64_t stun_t = ms_now_us();
+    t->stun_retry = 0;
 
     if (send_announce(&ws, ih, pid, "started")) { why = "announce not sent"; goto done; }
     trk_set(t, TS_ANNOUNCED, have_stun ? 0 : ERR_WT_STUN);
@@ -525,10 +560,16 @@ static int trk_session(wt_trk *t)
             if (send_announce(&ws, ih, pid, "started")) break;
             last_ann = now;
         }
-        if (s != sgen) {
+        /* a new server, a failed query or an old address: resolve again */
+        if (s != sgen || now - stun_t >= (int64_t)WT_STUN_TTL_S * 1000000 ||
+            ((t->stun_retry || !have_stun) && now - stun_t >= (int64_t)WT_STUN_RETRY_S * 1000000)) {
+            int had = have_stun;
             sgen = s;
+            stun_t = now;
+            t->stun_retry = 0;
             have_stun = stun_resolve(sh, sport, &stun);
-            trk_set(t, TS_ANNOUNCED, have_stun ? 0 : ERR_WT_STUN);
+            if (have_stun != had || !have_stun)
+                trk_set(t, TS_ANNOUNCED, have_stun ? 0 : ERR_WT_STUN);
         }
         if (now - last_ann >= (int64_t)t->interval * 1000000) {
             if (send_announce(&ws, ih, pid, "started")) break;
@@ -558,6 +599,7 @@ static int trk_session(wt_trk *t)
     }
     ret = (int)((ms_now_us() - t0) / 1000000);
 done:
+    if (t->stop) why = NULL;
     if (why) {
         if (!t->quiet)
             LOGW(MOD, "%s: %s (retrying quietly)", host, why);
@@ -609,11 +651,13 @@ static void stop_all(void)
     g_wt.running = 0;
 }
 
-/* under g_wt.mx; 0 = all started */
+/* under g_wt.mx; 0 = at least one thread started (or the list is empty) */
 static int start_all(const char *list, int verify)
 {
+    static ms_ratelog rl = MS_RATELOG_INIT;
+    unsigned muted;
     char urls[WT_MAX_TRACKERS][96];
-    int nu = 0;
+    int nu = 0, started = 0;
     for (const char *p = list; *p && nu < WT_MAX_TRACKERS; ) {
         while (*p == ',' || *p == ' ') p++;
         size_t l = strcspn(p, ", ");
@@ -621,6 +665,9 @@ static int start_all(const char *list, int verify)
         if (l < sizeof urls[0]) {
             memcpy(urls[nu], p, l);
             urls[nu++][l] = 0;
+        } else if (ms_ratelog_due(&rl, &muted)) {
+            LOGW(MOD, "tracker URL of %zu characters skipped (max %zu) (+%u)",
+                 l, sizeof urls[0] - 1, muted);
         }
         p += l;
     }
@@ -639,13 +686,16 @@ static int start_all(const char *list, int verify)
         /* MS_STACK_CONN: a TLS handshake and webrtc_answer_remote() run here */
         if (ms_thread_create(&t->thr, MS_STACK_CONN, trk_thread, t) != 0) {
             t->used = 0;
-            LOGE(MOD, "cannot start the tracker thread for %s", t->url);
+            if (ms_ratelog_due(&rl, &muted))
+                LOGE(MOD, "cannot start the tracker thread for %s (+%u)", t->url, muted);
             continue;
         }
         pthread_detach(t->thr);
+        started++;
     }
-    if (!nu) LOGW(MOD, "webtorrent.tracker lists no URL");
-    return 0;
+    if (!nu && ms_ratelog_due(&rl, &muted))
+        LOGW(MOD, "webtorrent.tracker lists no usable URL (+%u)", muted);
+    return (nu && !started) ? -1 : 0;
 }
 
 static int persist_key(const char *k)
@@ -654,9 +704,34 @@ static int persist_key(const char *k)
     return (g_cfg_path && g_cfg_path[0]) ? config_write_keys(g_cfg_path, keys, vals, 1) : -1;
 }
 
-int wt_new_key(char out[32])
+/* The one place a key is made: new when force or none is set; stored in
+ * g_cfg and written to the file at once. Under g_sup_mx. 0 = new key stored
+ * and written, 1 = nothing to do, 2 = stored but not written, -1 = failed. */
+static int key_make_locked(int force)
 {
-    return wt_random_alnum(out, 20);
+    char nk[sizeof g_cfg.webtorrent.share_key];
+    config_str_lock();
+    int have = g_cfg.webtorrent.share_key[0] != 0;
+    config_str_unlock();
+    if (have && !force) return 1;
+    memset(nk, 0, sizeof nk);
+    if (wt_random_alnum(nk, 20) != 0) return -1;
+    int r = persist_key(nk) == 0 ? 0 : 2;
+    config_str_lock();
+    memcpy(g_cfg.webtorrent.share_key, nk, sizeof nk);
+    config_str_unlock();
+    zeroize(nk, sizeof nk);
+    if (r) LOGW(MOD, "share key not saved to the config file: the link changes "
+                     "after a restart");
+    return r;
+}
+
+int wt_key_make(int force)
+{
+    pthread_mutex_lock(&g_sup_mx);
+    int r = key_make_locked(force);
+    pthread_mutex_unlock(&g_sup_mx);
+    return r;
 }
 
 void wt_start(void)
@@ -675,25 +750,21 @@ void wt_tick(void)
 {
     pthread_mutex_lock(&g_sup_mx);
     if (!g_wt.started) { pthread_mutex_unlock(&g_sup_mx); return; }
+    int en;
+    config_str_lock();
+    en = g_cfg.webtorrent.enabled;
+    config_str_unlock();
+    /* once: the link has to survive a reboot */
+    if (en && key_make_locked(0) == 0)
+        LOGI(MOD, "generated a share key (POST /control "
+                  "{\"webtorrent\":{\"action\":\"share\"}} returns the link)");
     ms_wt_cfg c;
     config_str_lock();
     c = g_cfg.webtorrent;
     config_str_unlock();
-
-    if (c.enabled && !c.share_key[0] && wt_new_key(c.share_key) == 0) {
-        /* once: the link has to survive a reboot */
-        if (persist_key(c.share_key) != 0)
-            LOGW(MOD, "generated share key not saved to the config file: the link "
-                      "changes after a restart");
-        else
-            LOGI(MOD, "generated a share key (POST /control "
-                      "{\"webtorrent\":{\"action\":\"share\"}} returns the link)");
-        config_str_lock();
-        memcpy(g_cfg.webtorrent.share_key, c.share_key, sizeof c.share_key);
-        config_str_unlock();
-    }
     char eff[WT_KEY_CAP];
     int keyok = c.share_key[0] && wt_key_effective(c.share_key, eff, sizeof eff) == 0;
+    zeroize(c.share_key, sizeof c.share_key);
     int rtc = webrtc_available();
     int want = c.enabled && rtc && keyok;
 
@@ -702,15 +773,18 @@ void wt_tick(void)
     if (err && err != g_wt.state_err)
         LOGW(MOD, "%s", err == ERR_WT_NO_WEBRTC
              ? "webtorrent.enabled = 1 needs WebRTC (webrtc.enabled and a DTLS certificate)"
-             : "webtorrent.share_key must be 8 to 26 printable characters");
+             : "webtorrent.share_key must be 8 to 26 characters 0x21..0x7e");
     g_wt.state_err = err;
+    int rekeyed = 0;
     if (keyok && strcmp(eff, g_wt.key)) {
+        rekeyed = g_wt.key[0] != 0;
         memcpy(g_wt.key, eff, sizeof g_wt.key);
         wt_info_hash(g_wt.key, g_wt.ih);
         memset(&g_wt.replay, 0, sizeof g_wt.replay);
+        memset(&g_wt.refused, 0, sizeof g_wt.refused);
         g_wt.key_gen++;
     }
-    memset(eff, 0, sizeof eff);
+    zeroize(eff, sizeof eff);
     if (strcmp(c.stun_server, g_wt.stun_host) || c.stun_port != g_wt.stun_port) {
         memcpy(g_wt.stun_host, c.stun_server, sizeof g_wt.stun_host);
         g_wt.stun_port = c.stun_port;
@@ -733,20 +807,33 @@ void wt_tick(void)
             g_wt.cc[i] = NULL;
         }
     pthread_mutex_unlock(&g_wt.mx);
+    /* an old link or a switched-off feature must not keep a viewer */
+    if (!want || rekeyed) {
+        int n = webrtc_close_remote();
+        if (n) LOGI(MOD, "closed %d remote session(s): %s", n,
+                    rekeyed ? "share key changed" : "remote viewing off");
+    }
     pthread_mutex_unlock(&g_sup_mx);
 }
 
-void wt_stop(void)
+void wt_stop_signal(void)
 {
     pthread_mutex_lock(&g_sup_mx);
     pthread_mutex_lock(&g_wt.mx);
     g_wt.started = 0;
     stop_all();
     pthread_mutex_unlock(&g_wt.mx);
+    pthread_mutex_unlock(&g_sup_mx);
+}
+
+void wt_stop(void)
+{
+    wt_stop_signal();
     int live = 0;
-    /* a thread inside getaddrinfo() or a TLS handshake can take longer: it
-     * is detached and only touches g_wt, so it is left behind */
-    for (int w = 0; w < 150; w++) {
+    /* every network wait checks stop within WT_SLICE_MS; a thread inside
+     * getaddrinfo() cannot be woken. It is detached, only touches g_wt, and
+     * webrtc_stop() refuses its offer, so it is left behind. */
+    for (int w = 0; w < 30; w++) {
         live = 0;
         pthread_mutex_lock(&g_wt.mx);
         for (int i = 0; i < WT_SLOTS; i++) live += g_wt.trk[i].used;
@@ -757,10 +844,9 @@ void wt_stop(void)
     pthread_mutex_lock(&g_wt.mx);
     for (int i = 0; i < 2; i++)
         if (g_wt.cc[i] && !g_wt.cc_refs[i]) { ms_tls_cctx_free(g_wt.cc[i]); g_wt.cc[i] = NULL; }
-    memset(g_wt.key, 0, sizeof g_wt.key);
+    zeroize(g_wt.key, sizeof g_wt.key);
     pthread_mutex_unlock(&g_wt.mx);
     if (live) LOGW(MOD, "%d tracker thread(s) still running at stop", live);
-    pthread_mutex_unlock(&g_sup_mx);
 }
 
 /* ---------------- /control ---------------- */
@@ -775,7 +861,7 @@ int wt_share_json(char *buf, size_t cap)
     memcpy(url, g_cfg.webtorrent.viewer_url, sizeof url);
     config_str_unlock();
     int ok = wt_key_effective(k, eff, sizeof eff) == 0;
-    memset(k, 0, sizeof k);
+    zeroize(k, sizeof k);
     if (!ok) return -1;
     size_t o = (size_t)snprintf(full, sizeof full, "%s#key=", url);
     for (const char *p = eff; *p && o + 4 < sizeof full; p++) {
@@ -790,8 +876,10 @@ int wt_share_json(char *buf, size_t cap)
     ms_json_esc(eff, je, sizeof je);
     ms_json_esc(full, ju, sizeof ju);
     int n = snprintf(buf, cap, "{\"key\":\"%s\",\"url\":\"%s\"}", je, ju);
-    memset(eff, 0, sizeof eff);
-    memset(je, 0, sizeof je);
+    zeroize(eff, sizeof eff);
+    zeroize(je, sizeof je);
+    zeroize(full, sizeof full);
+    zeroize(ju, sizeof ju);
     return n;
 }
 
@@ -810,7 +898,7 @@ int wt_status_json(char *buf, size_t cap)
     config_str_lock();
     c = g_cfg.webtorrent;
     config_str_unlock();
-    memset(c.share_key, 0, sizeof c.share_key);
+    zeroize(c.share_key, sizeof c.share_key);
     char jt[2 * sizeof c.tracker], js[2 * sizeof c.stun_server], jv[2 * sizeof c.viewer_url];
     ms_json_esc(c.tracker, jt, sizeof jt);
     ms_json_esc(c.stun_server, js, sizeof js);

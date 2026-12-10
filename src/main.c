@@ -867,7 +867,7 @@ int main(int argc, char **argv)
 
     LOGI(MOD,"shutting down");
 #ifdef USE_WEBTORRENT
-    wt_stop();      /* before webrtc_stop(): an offer may be in webrtc.c */
+    wt_stop_signal();   /* no wait here: record_stop() comes first */
 #endif
     /* first: finalising the open segment is the one step that loses data
      * if the shutdown alarm cuts it */
@@ -881,6 +881,9 @@ int main(int argc, char **argv)
     if (http) httpd_stop(http);
 #ifdef USE_CONTROL
     control_persist_flush();       /* no httpd: daynight's own POSTs */
+#endif
+#ifdef USE_WEBTORRENT
+    wt_stop();          /* bounded wait; webrtc_stop() refuses late offers */
 #endif
 #ifdef USE_WEBRTC
     /* after httpd_stop(), which drains the conn threads - one of them could

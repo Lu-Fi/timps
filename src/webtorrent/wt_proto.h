@@ -14,11 +14,13 @@
 #define WT_KEY_MIN   8      /* configured share_key length, as raptor checks it */
 #define WT_KEY_MAX   26     /* 4 prefix + '_' + 26 fits raptor's char[32] */
 #define WT_KEY_CAP   40
-#define WT_REPLAY_N  16
+#define WT_REPLAY_N  128
 
 /* SHA-256 over the concatenation of n parts. Provided by wt.c (mbedTLS) in
  * the daemon and by scripts/test_wt.c in the host test. */
 void wt_sha256(const void *const *part, const size_t *len, int n, uint8_t out[32]);
+/* memset the compiler cannot drop */
+void wt_wipe(void *p, size_t n);
 /* /dev/urandom; returns 0 when all n bytes were read */
 int  wt_random(void *p, size_t n);
 

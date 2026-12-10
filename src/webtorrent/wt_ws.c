@@ -9,12 +9,12 @@
 #include <string.h>
 #include <strings.h>
 
-/* Once a frame has started, the rest of it may take this long. */
-#define WT_FRAME_MS 5000
+/* Once a frame has started, all of it (header, payload, an oversized one
+ * drained) must arrive within this. */
+#define WT_FRAME_MS 10000
 
-static int rd_exact(wt_io *io, void *b, int n, int timeout_ms)
+static int rd_until(wt_io *io, void *b, int n, int64_t end)
 {
-    int64_t end = ms_now_us() + (int64_t)timeout_ms * 1000;
     int got = 0;
     while (got < n) {
         int64_t left = (end - ms_now_us()) / 1000;
@@ -124,29 +124,30 @@ int wt_ws_recv(wt_ws *w, int timeout_ms, int *any_rx)
     int r = w->io.rd(w->io.ctx, h, 1, timeout_ms);
     if (r == 0) return 0;
     if (r < 0) return -1;
-    if (rd_exact(&w->io, h + 1, 1, WT_FRAME_MS)) return -1;
+    int64_t fend = ms_now_us() + (int64_t)WT_FRAME_MS * 1000;
+    if (rd_until(&w->io, h + 1, 1, fend)) return -1;
     if (any_rx) *any_rx = 1;
 
     int fin = h[0] & 0x80, op = h[0] & 0x0F;
     if (h[0] & 0x70) return -1;                 /* no extension was negotiated */
     uint64_t len = h[1] & 0x7F;
     if (len == 126) {
-        if (rd_exact(&w->io, h + 2, 2, WT_FRAME_MS)) return -1;
+        if (rd_until(&w->io, h + 2, 2, fend)) return -1;
         len = ((uint64_t)h[2] << 8) | h[3];
     } else if (len == 127) {
-        if (rd_exact(&w->io, h + 2, 8, WT_FRAME_MS)) return -1;
+        if (rd_until(&w->io, h + 2, 8, fend)) return -1;
         len = 0;
         for (int i = 0; i < 8; i++) len = (len << 8) | h[2 + i];
         if (len > (1u << 20)) return -1;
     }
     uint8_t mk[4] = { 0, 0, 0, 0 };
     int masked = h[1] & 0x80;                   /* a server must not, tolerated */
-    if (masked && rd_exact(&w->io, mk, 4, WT_FRAME_MS)) return -1;
+    if (masked && rd_until(&w->io, mk, 4, fend)) return -1;
 
     if (op >= 8) {
         uint8_t cb[125];
         if (!fin || len > sizeof cb) return -1;
-        if (len && rd_exact(&w->io, cb, (int)len, WT_FRAME_MS)) return -1;
+        if (len && rd_until(&w->io, cb, (int)len, fend)) return -1;
         for (int i = 0; i < (int)len; i++) cb[i] ^= mk[i & 3];
         if (op == 8) return -1;
         if (op == 9 && wt_ws_send(w, 10, cb, (int)len) != 0) return -1;
@@ -168,12 +169,12 @@ int wt_ws_recv(wt_ws *w, int timeout_ms, int *any_rx)
         uint8_t junk[512];
         while (len) {
             int k = len > sizeof junk ? (int)sizeof junk : (int)len;
-            if (rd_exact(&w->io, junk, k, WT_FRAME_MS)) return -1;
+            if (rd_until(&w->io, junk, k, fend)) return -1;
             len -= (uint64_t)k;
         }
     } else if (len) {
         char *dst = w->msg + w->len;
-        if (rd_exact(&w->io, dst, (int)len, WT_FRAME_MS)) return -1;
+        if (rd_until(&w->io, dst, (int)len, fend)) return -1;
         if (masked)
             for (int i = 0; i < (int)len; i++) dst[i] ^= (char)mk[i & 3];
         w->len += (int)len;
