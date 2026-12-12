@@ -6,6 +6,16 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Day/night: with `daynight.enabled = 1` and `image.running_mode = 0`, timps
+  now runs `daynight.switch_cmd day` as soon as the automaton starts, before
+  the boot check, instead of only at the boot check. The ISP starts in day
+  mode, but after a restart at night the IR-cut filter was still out, so the
+  IR scene showed in colour (magenta) for 14-24 s (measured on T10, T21 and
+  T23, vendor libimp the same; openimp#1354). The boot check then skips its
+  own day switch, so the filter does not move more often than before.
+
 ### Changed
 
 - WebTorrent remote viewing is no longer labelled experimental (docs, wiki,

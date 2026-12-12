@@ -1097,7 +1097,9 @@ a streamer restart without a reboot after the camera was in night (also a
 kernel-module swap on a test camera) leaves the filter out under a day
 pipeline. Fix: `ircut on` (or `daynight day`), or reboot; with
 `daynight.enabled = 1` timps drives the filter itself at start
-(`switching to day (boot)`). Seen on a T10 in a light box, 2026-11-16.
+(`switching to day (start)`, before the boot check; until v1.14.0 only at
+the boot check, 14-24 s in, so a restart at night showed the IR scene in
+colour until then, openimp#1354). Seen on a T10 in a light box, 2026-11-16.
 
 ### 3.3 Day/night never switches, or flaps
 

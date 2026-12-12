@@ -748,13 +748,13 @@ static void dn_idr_soon(void)
     __atomic_store_n(&g_idr_due, ms_now_us() / 1000 + 800, __ATOMIC_RELAXED);
 }
 
-static void dn_switch(int mode, const char *why, const char *cmd,
-                      float s, float ref, float bar)
+static int dn_switch(int mode, const char *why, const char *cmd,
+                     float s, float ref, float bar)
 {
     const char *arg = (mode == DN_NIGHT) ? "night" : "day";
     if (ms_stopgate_stopped(&g_gate)) {     /* shutdown budget: no new motor drive */
         LOGD(MOD, "stopping - not switching to %s (%s)", arg, why);
-        return;
+        return -1;
     }
     LOGI(MOD, "switching to %s (%s): %s %s [mode=%s exp=%.0f ref=%.0f bar=%.0f]",
          arg, why, cmd, arg, arg, (double)s, (double)ref, (double)bar);
@@ -764,12 +764,13 @@ static void dn_switch(int mode, const char *why, const char *cmd,
      * arg "day"/"night" removes the shell entirely - a malicious value just
      * fails to exec, it cannot inject. */
     pid_t pid = dn_spawn(cmd, arg, -1);
-    if (pid < 0){ LOGW(MOD,"daynight: vfork failed: %s", strerror(errno)); return; }
+    if (pid < 0){ LOGW(MOD,"daynight: vfork failed: %s", strerror(errno)); return -1; }
     int rc = dn_reap(pid, cmd, arg, DN_CMD_TIMEOUT_MS);
     if (rc != 0)
         LOGW(MOD, "'%s %s' failed (rc=%d) - is the script installed?", cmd, arg, rc);
     else
         dn_idr_soon();
+    return rc;
 }
 
 
@@ -1457,6 +1458,12 @@ static void *dn_thread(void *arg)
             reassert_at = cycle_at = a_by = 0; reassert_left = 0;
             desync = cycled = ir_fails = dark_n = stable = 0; g_ir_unusable = 0;
             LOGI(MOD, "auto day/night enabled (simple engine)");
+            /* the ISP starts in day, the filter may still be out from the
+             * last run: IR in colour until the boot check (#1354) */
+            static int started;
+            if (!started++ && !rm &&
+                dn_switch(DN_DAY, "start", dn->switch_cmd, -1, -1, -1) == 0)
+                cur = DN_DAY;
         }
         if (dn->color_pct > 0 && irp && now >= c_rd &&
             (st == S_NIGHT || (!c_seen && c_fails < SD_COLOR_PROBES))) {
@@ -1541,11 +1548,13 @@ static void *dn_thread(void *arg)
             if (!said++)
                 LOGW(MOD, "no exposure reading from %s - detection idle", dn->isp_path);
             if (st == S_BOOT && now - boot_at >= DN_STABLE_MAX_MS) {
-                cur = st = rm ? DN_NIGHT : DN_DAY;
+                int t = rm ? DN_NIGHT : DN_DAY;
                 /* in auto the file holds the last mode set outside auto (#249) */
                 LOGW(MOD, "boot: no exposure reading - asserting %s (image.running_mode "
-                     "in the file)", cur == DN_NIGHT ? "night" : "day");
-                dn_switch(cur, "boot fallback", dn->switch_cmd, -1, -1, -1);
+                     "in the file)", t == DN_NIGHT ? "night" : "day");
+                if (t != cur)
+                    dn_switch(t, "boot fallback", dn->switch_cmd, -1, -1, -1);
+                cur = st = t;
                 mode_at = now;
             }
             goto out;
@@ -1832,7 +1841,8 @@ static void *dn_thread(void *arg)
         goto out;
     check:
         Prg = -1.0f; Lq = why[0] == 'b' ? (rm ? s : -1.0f) : L;
-        dn_switch(DN_DAY, why, dn->switch_cmd, s, A, B);
+        if (why[0] != 'b' || cur != DN_DAY)
+            dn_switch(DN_DAY, why, dn->switch_cmd, s, A, B);
         cur = DN_DAY; st = S_CHECK; mode_at = now; cycled = 0;
         due = now + DN_PROBE_SETTLE_S * 1000; s = -1.0f; stable = 0;
         verify_at = now + DN_VERIFY_MS;
