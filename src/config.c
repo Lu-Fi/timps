@@ -352,6 +352,7 @@ void config_defaults(ms_config *c)
     copystr(c->webtorrent.viewer_url,"https://viewer.thingino.com/share.html",
             sizeof c->webtorrent.viewer_url);
     c->webtorrent.max_sessions=2;
+    c->webtorrent.talk=0;
 #endif
     /* optional SRT output (USE_SRT builds): off by default */
     c->srt.enabled=0; c->srt.port=9000; c->srt.channel=0; c->srt.latency_ms=120;
@@ -1007,6 +1008,7 @@ static const cfg_field webtorrent_fields[] = {
     FS("share_key",    0, share_key,    F_NOGET),
     FS("viewer_url",   0, viewer_url,   F_CTRL),
     F ("max_sessions", 0, max_sessions, T_INT,  F_CTRL, 1,4),
+    F ("talk",         0, talk,         T_BOOL, F_CTRL, 0,0),
 };
 #undef TT
 #define TT ms_config

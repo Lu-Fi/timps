@@ -1,7 +1,7 @@
 /* srtp.h - SRTP/SRTCP (RFC 3711) for the ONE profile WebRTC needs here:
  * SRTP_AES128_CM_HMAC_SHA1_80 (RFC 5764 4.1.2). No AES-GCM, no MKI, no
- * key derivation rate, no inbound SRTP (the browser is recvonly, so the only
- * thing it ever sends us is RTCP).
+ * key derivation rate. Inbound SRTP only for a remote viewer's talk-back
+ * audio (USE_WEBTORRENT); otherwise the browser only ever sends us RTCP.
  *
  * Self-contained on purpose: AES-128 lives here rather than coming from the
  * mbedTLS this build already links, so `make test-srtp` can compile this exact
@@ -70,6 +70,20 @@ typedef struct {
     int      used;
 } srtp_rtcp_src;
 
+/* Inbound SRTP, one context per sender SSRC: ROC, highest accepted seq and a
+ * 64-packet replay window (RFC 3711 3.3.2). */
+#ifndef SRTP_MAX_IN_STREAMS
+#define SRTP_MAX_IN_STREAMS 2
+#endif
+
+typedef struct {
+    uint32_t ssrc;
+    uint32_t roc;
+    uint16_t s_l;            /* seq of the highest accepted index */
+    uint64_t win;            /* bit n = index (highest - n) seen */
+    int      used;
+} srtp_in_stream;
+
 typedef struct {
     srtp_dir    out, in;
     srtp_stream out_rtp[SRTP_MAX_STREAMS];
@@ -80,6 +94,7 @@ typedef struct {
      * only require the index to increase, which it does. */
     uint32_t      rtcp_index;   /* outbound 31-bit SRTCP index */
     srtp_rtcp_src in_rtcp[SRTP_MAX_RTCP_SOURCES];
+    srtp_in_stream in_rtp[SRTP_MAX_IN_STREAMS];
     int         ready;
 } srtp_session;
 
@@ -102,6 +117,11 @@ int srtp_protect_rtp  (srtp_session *s, uint8_t *p, int len, int cap);
 int srtp_protect_rtcp (srtp_session *s, uint8_t *p, int len, int cap);
 /* Verifies the tag FIRST, then decrypts; returns the plaintext RTCP length. */
 int srtp_unprotect_rtcp(srtp_session *s, uint8_t *p, int len);
+/* Same order for RTP: index estimate (RFC 3711 3.3.1), replay window, tag,
+ * then the payload is decrypted in place. Returns the RTP length without the
+ * tag; -1 for a bad tag, a replay, a packet older than the window, or a sender
+ * SSRC past SRTP_MAX_IN_STREAMS. */
+int srtp_unprotect_rtp(srtp_session *s, uint8_t *p, int len);
 
 /* RFC 3711 4.3.1 key derivation (kdr = 0), exposed for scripts/test_srtp.c. */
 void srtp_kdf(const uint8_t master_key[16], const uint8_t master_salt[14],

@@ -502,6 +502,7 @@ typedef struct {
     char     share_key[32];         /* secret: never in GET or logs */
     char     viewer_url[160];
     int      max_sessions;          /* of the WebRTC slots, for remote viewers */
+    int      talk;                  /* viewer microphone -> speaker */
 } ms_wt_cfg;
 #endif
 

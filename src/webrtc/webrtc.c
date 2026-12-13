@@ -13,6 +13,11 @@
 #include "../codec/vparam.h"
 #include "../rtsp/rtp.h"
 #include "../clients.h"
+#if defined(USE_WEBTORRENT) && defined(USE_BACKCHANNEL)
+#define WRTC_TALK 1
+#include "../rtsp/backchannel.h"
+#include "../codec/g711.h"
+#endif
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -82,6 +87,16 @@
 /* RFC 8445 5.1.2.1: type 100 (srflx), local 65535, component 1 */
 #define WEBRTC_PRIO_SRFLX 1694498815u
 #endif
+#ifdef WRTC_TALK
+/* Talk-back from a remote viewer. The speaker write blocks once the AO ring
+ * (6 x 40 ms) is full and runs on this media thread, so audio accepted ahead
+ * of the wall clock stays below the ring size. */
+#define WRTC_TALK_BACKLOG_US (200 * 1000LL)
+#define WRTC_TALK_RESYNC_US  (2000 * 1000LL)
+/* no talk packet this long: give the speaker back (mic off in the viewer) */
+#define WRTC_TALK_IDLE_US    (1000 * 1000LL)
+#define WRTC_TALK_MAX        1024     /* samples per packet */
+#endif
 
 typedef struct {
     volatile int       used;
@@ -122,6 +137,13 @@ typedef struct {
     uint8_t            tiebreak[8];
     struct sockaddr_in punch[WEBRTC_PUNCH_MAX];
     int                npunch;
+#endif
+#ifdef WRTC_TALK
+    int                talk;              /* audio answered sendrecv */
+    int                talk_held;         /* holds the backchannel election */
+    int                talk_busy;         /* "speaker busy" logged */
+    int64_t            talk_last_us, talk_t0_us, talk_acc_us;
+    unsigned           talk_pkts, talk_drop;
 #endif
 } wrtc_session;
 
@@ -374,6 +396,21 @@ static int pick_g711_pt(const sdp_msec *ms, int acodec)
     return -1;
 }
 
+#ifdef WRTC_TALK
+/* 1 when the offer lets this m-section carry media to us: a=sendrecv, or no
+ * direction at all (RFC 3264 5.1 default) */
+static int offer_sends(const sdp_offer *o, const sdp_msec *m)
+{
+    static const char *const dir[] = { "a=sendrecv", "a=sendonly", "a=recvonly", "a=inactive" };
+    for (int lvl = 0; lvl < 2; lvl++)
+        for (int i = 0; i < 4; i++)
+            if (lvl ? sdp_line_n(o->sdp, o->sess_end, dir[i])
+                    : sdp_line_n(m->beg, m->end, dir[i]))
+                return i == 0;
+    return 1;
+}
+#endif
+
 #ifdef USE_STREAM_OPUS
 /* the offer's payload type for opus/48000/2, or -1 */
 static int pick_opus_pt(const sdp_msec *ms)
@@ -523,6 +560,60 @@ static void handle_rtcp(wrtc_session *s, const uint8_t *p, int len)
         off += l;
     }
 }
+
+#ifdef WRTC_TALK
+/* One authenticated, decrypted RTP packet from the viewer's microphone. */
+static void talk_rx(wrtc_session *s, const uint8_t *p, int len)
+{
+    int hlen = 12 + 4 * (p[0] & 0x0F);
+    if (p[0] & 0x10) {
+        if (len < hlen + 4) return;
+        hlen += 4 + 4 * (((int)p[hlen + 2] << 8) | p[hlen + 3]);
+    }
+    if ((p[1] & 0x7F) != s->apt || hlen >= len) return;
+    int plen = len - hlen;
+    if (p[0] & 0x20) {                          /* padding */
+        int pad = p[len - 1];
+        if (pad < 1 || pad > plen) return;
+        plen -= pad;
+    }
+    if (plen <= 0 || plen > WRTC_TALK_MAX) return;
+
+    int64_t now = ms_now_us(), fus = (int64_t)plen * 125;   /* 8 kHz */
+    if (!s->talk_t0_us || now - (s->talk_t0_us + s->talk_acc_us) > WRTC_TALK_RESYNC_US) {
+        s->talk_t0_us = now;
+        s->talk_acc_us = 0;
+    }
+    if (s->talk_t0_us + s->talk_acc_us + fus - now > WRTC_TALK_BACKLOG_US) {
+        s->talk_drop++;
+        return;
+    }
+    s->talk_acc_us += fus;
+
+    int16_t pcm[WRTC_TALK_MAX];
+    g711_ulaw_decode(p + hlen, (size_t)plen, pcm);
+    if (bc_feed_pcm(s, pcm, plen, 8000)) {
+        if (!s->talk_held) LOGI(MOD, "%s: remote viewer talking", s->id);
+        s->talk_held = 1;
+        s->talk_busy = 0;
+        s->talk_last_us = now;
+        s->talk_pkts++;
+    } else if (!s->talk_busy) {
+        LOGI(MOD, "%s: talk-back dropped, another talker holds the speaker", s->id);
+        s->talk_busy = 1;
+    }
+}
+
+static void talk_release(wrtc_session *s)
+{
+    if (!s->talk_held) return;
+    bc_release(s);
+    s->talk_held = 0;
+    s->talk_t0_us = 0;
+    LOGI(MOD, "%s: remote viewer stopped talking (%u packets, %u dropped)",
+         s->id, s->talk_pkts, s->talk_drop);
+}
+#endif
 
 static int sess_start_media(wrtc_session *s)
 {
@@ -726,16 +817,26 @@ static void *sess_thread(void *arg)
                     }
                 } else if (buf[0] >= 128 && buf[0] <= 191) {
                     /* rtcp-mux (RFC 5761 4): the second byte separates RTCP
-                     * packet types from RTP payload types. A recvonly browser
-                     * sends only RTCP, so anything else is dropped. */
-                    if (connected && n >= 2 && buf[1] >= 192 && buf[1] <= 223 &&
-                        s->have_peer && same_addr(&from, &s->peer)) {
+                     * packet types from RTP payload types. RTP is only taken
+                     * on a talk-back session; otherwise it is dropped. */
+                    int ok = connected && n >= 2 && s->have_peer &&
+                             same_addr(&from, &s->peer);
+                    if (ok && buf[1] >= 192 && buf[1] <= 223) {
                         int pl = srtp_unprotect_rtcp(&s->srtp, buf, n);
                         if (pl > 0) {
                             last_rx = ms_now_us();
                             handle_rtcp(s, buf, pl);
                         }
                     }
+#ifdef WRTC_TALK
+                    else if (ok && s->talk) {
+                        int pl = srtp_unprotect_rtp(&s->srtp, buf, n);
+                        if (pl > 0) {
+                            last_rx = ms_now_us();
+                            talk_rx(s, buf, pl);
+                        }
+                    }
+#endif
                 }
             }
         }
@@ -784,6 +885,10 @@ static void *sess_thread(void *arg)
             }
             rtp_maybe_sr(&s->vtrack, now);
             if (s->have_audio) rtp_maybe_sr(&s->atrack, now);
+#ifdef WRTC_TALK
+            if (s->talk_held && now - s->talk_last_us > WRTC_TALK_IDLE_US)
+                talk_release(s);
+#endif
         }
         if (!connected && now - born > WEBRTC_SETUP_US) {
             LOGW(MOD, "%s: no ICE/DTLS completion within %llds - closing",
@@ -800,6 +905,9 @@ static void *sess_thread(void *arg)
         rtp_send_bye(&s->vtrack, bnow);
         if (s->subbed_a) rtp_send_bye(&s->atrack, bnow);
     }
+#ifdef WRTC_TALK
+    talk_release(s);
+#endif
     sess_release(s);
     return NULL;
 }
@@ -1093,6 +1201,11 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
         else LOGI(MOD, "audio m-section answered with port 0 (hub codec %d, "
                        "no matching G.711 payload type in one BUNDLE)", acodec);
     }
+#ifdef WRTC_TALK
+    /* talk-back: the browser sends with the codec of the answer, so PCMU only */
+    int talk = rm && rm->talk && am && am->accept && acodec == MS_AC_PCMU &&
+               offer_sends(&off, am);
+#endif
 
     pthread_mutex_lock(&g_mx);
     wrtc_session *s = NULL;
@@ -1126,6 +1239,10 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
     s->pt  = pt;
     memcpy(s->peer_fp, peer_fp, sizeof s->peer_fp);
     if (am && am->accept) { s->have_audio = 1; s->apt = apt; s->asrc = asrc; }
+#ifdef WRTC_TALK
+    s->talk = talk;
+    if (rm) rm->talk = talk;
+#endif
 #ifdef USE_STREAM_OPUS
     s->acodec = acodec;
 #endif
@@ -1257,9 +1374,13 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
             "a=ice-pwd:%s\r\n"
             "a=fingerprint:sha-256 %s\r\n"
             "a=setup:passive\r\n"
-            "a=sendonly\r\n",
+            "a=%s\r\n",
             m->kind, s->port, m->proto, is_video ? pt : apt, local_ip, m->mid,
-            s->lufrag, s->lpwd, ms_dtls_fingerprint(g_dtls_ctx));
+            s->lufrag, s->lpwd, ms_dtls_fingerprint(g_dtls_ctx),
+#ifdef WRTC_TALK
+            !is_video && s->talk ? "sendrecv" :
+#endif
+            "sendonly");
         if (is_video) {
             sb_add(&b,
                 "a=rtpmap:%d H264/90000\r\n"
@@ -1335,9 +1456,13 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
 #ifdef USE_STREAM_OPUS
     if (s->have_audio && acodec == MS_AC_OPUS) atx = ", Opus";
 #endif
-    LOGI(MOD, "%s: answered %s offer, ICE-lite candidate %s:%d, video%d H264 pt=%d%s%s",
+    const char *ttx = "";
+#ifdef WRTC_TALK
+    if (s->talk) ttx = ", talk-back";
+#endif
+    LOGI(MOD, "%s: answered %s offer, ICE-lite candidate %s:%d, video%d H264 pt=%d%s%s%s",
          s->id, via, local_ip, s->port, chn, pt, atx,
-         s->have_audio && s->asrc == HUB_AUDIO_SRC2 ? " (codec2)" : "");
+         s->have_audio && s->asrc == HUB_AUDIO_SRC2 ? " (codec2)" : "", ttx);
 #else
     LOGI(MOD, "%s: answered WHEP offer, ICE-lite candidate %s:%d, H264 pt=%d%s%s",
          s->id, local_ip, s->port, pt,

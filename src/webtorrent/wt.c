@@ -9,6 +9,9 @@
 #include "../tls.h"
 #include "../err_codes.h"
 #include "../webrtc/webrtc.h"
+#ifdef USE_BACKCHANNEL
+#include "../rtsp/backchannel.h"
+#endif
 
 #include <mbedtls/sha256.h>
 #include <mbedtls/platform_util.h>
@@ -88,6 +91,7 @@ static struct {
     int             stun_port;
     unsigned        stun_gen;
     int             max_sessions;
+    int             talk;
     wt_replay       replay;          /* answered offer_ids */
     wt_replay       refused;         /* authenticated but not answered */
     char            srflx_last[24];
@@ -326,6 +330,17 @@ static int json_id(const char *m, const char *e, const char *name, uint8_t out[W
     return (n >= 0 && wt_utf8_bin(s, (size_t)n, out, WT_ID_LEN) == 0) ? 0 : -1;
 }
 
+/* webtorrent.talk only counts when the backchannel was set up at boot */
+static int wt_talk_ok(int cfg_talk)
+{
+#ifdef USE_BACKCHANNEL
+    return cfg_talk && bc_available();
+#else
+    (void)cfg_talk;
+    return 0;
+#endif
+}
+
 static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
                       const char *host, const char *lip, const struct sockaddr_in *stun)
 {
@@ -359,6 +374,7 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     memcpy(ih, g_wt.ih, sizeof ih);
     memcpy(pid, g_wt.peer_id, sizeof pid);
     int maxs = g_wt.max_sessions;
+    int talk = g_wt.talk;
     unsigned gen = g_wt.key_gen;
     int seen = wt_replay_has(&g_wt.replay, oid) || wt_replay_has(&g_wt.refused, oid);
     if (seen) g_wt.n.replay++;
@@ -388,6 +404,7 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     memset(&rm, 0, sizeof rm);
     rm.stream = stream;
     rm.max_remote = maxs;
+    rm.talk = talk;
     rm.stun = stun;
     rm.srflx_ok = -1;
     char sid[33] = "";
@@ -816,6 +833,7 @@ void wt_tick(void)
         g_wt.stun_gen++;
     }
     g_wt.max_sessions = c.max_sessions;
+    g_wt.talk = wt_talk_ok(c.talk);
     if (g_wt.running && (!want || strcmp(c.tracker, g_wt.trackers) ||
                          c.tls_verify != g_wt.verify)) {
         stop_all();
@@ -937,10 +955,11 @@ int wt_status_json(char *buf, size_t cap)
     WAPP("\"webtorrent\":{\"enabled\":%d,\"state\":\"%s\",\"error\":%d,"
          "\"tracker\":\"%s\",\"stun_server\":\"%s\",\"stun_port\":%d,\"tls_verify\":%d,"
          "\"viewer_url\":\"%s\",\"max_sessions\":%d,\"sessions\":%d,\"audio\":\"%s\","
+         "\"talk\":%d,"
          "\"srflx_last\":\"%s\",\"trackers\":[",
          c.enabled, !c.enabled ? "off" : g_wt.state_err ? "error" : "on", g_wt.state_err,
          jt, js, c.stun_port, c.tls_verify, jv, c.max_sessions, sessions,
-         audio, g_wt.srflx_last);
+         audio, wt_talk_ok(c.talk) && !strcmp(audio, "pcmu"), g_wt.srflx_last);
     int first = 1;
     int64_t now = ms_now_us();
     for (int i = 0; i < WT_SLOTS; i++) {

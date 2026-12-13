@@ -275,4 +275,44 @@ print("a %dth inbound RTCP source is refused, not given a shared replay index"
 out = run("unrtcp", H(KM), "1", H(good[0]))
 assert out[0] == "REJECT", out
 print("packet protected with the server key is rejected by a server-role session")
+# --- 6. SRTP unprotect (a remote viewer's talk-back audio) --------------------
+# The C session is the server (role 1), so it verifies what the client
+# protected: client keys ck/cs. Expected plaintext and the ROC per packet come
+# from the RFC 3711 3.3.1 rule, computed here independently.
+tkey, tauth, tsalt = session_keys(ck, cs)
+ASSRC = 0x5EED0001
+
+
+def talk(seq, roc, payload=None):
+    pkt = struct.pack(">BBHII", 0x80, 0, seq, 0x01020304 + seq, ASSRC) + (payload or os.urandom(160))
+    return pkt, protect_rtp(tkey, tauth, tsalt, pkt, roc)
+
+
+seqs = [(0xFFFD, 0), (0xFFFE, 0), (0x0001, 1), (0xFFFF, 0), (0x0002, 1)]
+plain, prot = zip(*[talk(q, r) for q, r in seqs])
+out = run("unrtp", H(KM), "1", *[H(p) for p in prot])
+assert out == [H(p) for p in plain], "talk-back RTP across a wrap:\n  C: %s" % out
+print("SRTP unprotect: in order, across a seq wrap, and a late packet from before the wrap")
+
+out = run("unrtp", H(KM), "1", H(prot[0]), H(prot[1]), H(prot[1]), H(prot[0]))
+assert out == [H(plain[0]), H(plain[1]), "REJECT", "REJECT"], out
+print("replayed SRTP packets rejected")
+
+bad = prot[0][:-1] + bytes([prot[0][-1] ^ 1])
+badb = prot[0][:20] + bytes([prot[0][20] ^ 1]) + prot[0][21:]
+out = run("unrtp", H(KM), "1", H(bad), H(badb), H(prot[0]))
+assert out == ["REJECT", "REJECT", H(plain[0])], out
+print("tampered tag and tampered payload rejected, and they do not move the context")
+
+old_p, old_x = talk(100, 0)
+new_p, new_x = talk(100 + 64, 0)
+in_p, in_x = talk(100 + 1, 0)
+out = run("unrtp", H(KM), "1", H(old_x), H(new_x), H(old_x), H(in_x))
+assert out == [H(old_p), H(new_p), "REJECT", H(in_p)], out
+print("a packet 64 behind the highest is refused, 63 behind is accepted once")
+
+wrong = protect_rtp(*session_keys(sk, ss), plain[0], 0)
+out = run("unrtp", H(KM), "1", H(wrong))
+assert out == ["REJECT"], out
+print("an SRTP packet protected with the server's own key is rejected")
 print("ALL OK")

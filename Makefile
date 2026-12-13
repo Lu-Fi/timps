@@ -305,7 +305,7 @@ IMPLIBS ?= -l:libimp.a -l:libalog.a -l:libsysutils.a
 # against a distro/buildroot that only ships libfaac.so.
 FAACLIB ?= -l:libfaac.a
 
-.PHONY: all target sim clean strip test-auth test-clients test-config test-fmp4 test-fanqueue test-hub-pool test-hub-idr test-stun test-srtp test-wt test-wt-e2e sim-wt test-daynight-sun test-daynight-read test-timelapse-prune test-record-ring test-fs-rot test-fs-ref test-libimp-check test-stopgate test-dn-replay test-hub-hold test-roi
+.PHONY: all target sim clean strip test-auth test-clients test-config test-fmp4 test-fanqueue test-hub-pool test-hub-idr test-stun test-srtp test-wt test-wt-e2e test-wt-talk sim-wt test-daynight-sun test-daynight-read test-timelapse-prune test-record-ring test-fs-rot test-fs-ref test-libimp-check test-stopgate test-dn-replay test-hub-hold test-roi
 
 all: target
 
@@ -576,6 +576,12 @@ test-wt-e2e: sim-wt
 	@python3 scripts/test_wt_e2e.py ./$(BIN)-sim --audio=pcma
 	$(MAKE) sim-wt BIN=$(BIN)-opus SIM_CFLAGS="-DUSE_STREAM_OPUS $(SIM_CFLAGS)"
 	@python3 scripts/test_wt_e2e.py ./$(BIN)-opus-sim --audio=opus; rc=$$?; rm -f $(BIN)-opus-sim; exit $$rc
+# Talk-back over the share session with real DTLS-SRTP (openssl s_client) and
+# PCMU into the sim's file-backed speaker (TIMPS_SIM_AO). Same mbedTLS needs.
+test-wt-talk:
+	$(MAKE) sim-wt BIN=$(BIN)-talk WT_SIM_SRC="$(WT_SIM_SRC) src/rtsp/backchannel.c src/rtsp/speaker.c src/codec/resample.c" \
+	  SIM_CFLAGS="-DUSE_BACKCHANNEL $(SIM_CFLAGS)"
+	@python3 scripts/test_wt_talk.py ./$(BIN)-talk-sim; rc=$$?; rm -f $(BIN)-talk-sim; exit $$rc
 
 # Host-only test for the libimp fit decision (src/hal/libimp_check.c) with an
 # injected symbol lookup: flavour mismatch, missing required name, exit codes;

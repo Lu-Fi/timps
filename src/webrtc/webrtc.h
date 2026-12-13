@@ -46,6 +46,7 @@ int  webrtc_delete(const char *id);
 typedef struct {
     int stream;                       /* a=x-raptor-stream; -1 = none */
     int max_remote;                   /* webtorrent.max_sessions */
+    int talk;                         /* in: talk-back allowed; out: answered sendrecv */
     const struct sockaddr_in *stun;   /* resolved STUN server, NULL = no query */
     /* out */
     int  srflx_ok;                    /* -1 not tried, 0 failed, 1 ok */
@@ -59,7 +60,9 @@ typedef struct {
  * session socket) and hole-punch checks to the offer's candidates. Audio:
  * G.711 with the offer's PT, or PCMU with the static PT 0 when the relayed
  * offer lists none (the viewer strips its relayed copy; its browser's offer
- * has PCMU); Opus only without that. Refused (404) once webrtc_stop() began. */
+ * has PCMU); Opus only without that. With rm->talk and PCMU the audio is
+ * answered sendrecv and the viewer's microphone goes to the speaker
+ * (USE_BACKCHANNEL builds). Refused (404) once webrtc_stop() began. */
 int  webrtc_answer_remote(const char *offer, const char *local_ip, wrtc_remote *rm,
                           char *ans, int anscap, char *sid, int sidcap);
 int  webrtc_remote_sessions(void);

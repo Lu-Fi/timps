@@ -1016,7 +1016,12 @@ State plainly:
   needed. The relayed offer is stripped to Opus; the answer uses the static
   PT 0, which the browser's full offer has because share.js prefers PCMU. PCMA
   is not in that offer, so `audio.codec = pcma` gives video only. Without PCMU:
-  Opus if built, else video only. No talk-back.
+  Opus if built, else video only.
+- Talk-back (unreleased): `webtorrent.talk = 1` (default 0, live) in a build
+  with the backchannel and `audio.backchannel = 1` at boot answers the audio
+  `sendrecv`; the viewer's Talk button then sends PCMU to the camera speaker.
+  Whoever has the link can then also speak through the camera. Host-tested
+  (`make test-wt-talk`), not yet on a camera.
 - Differences from raptor `rwd` c807eae (wire format unchanged): both default
   trackers at once, WebSocket keepalive and re-announce, a fresh STUN query per
   viewer, repeated hole-punch checks, a persisted key, rotation that re-joins

@@ -82,5 +82,15 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+    if (!strcmp(argv[1], "unrtp")) {
+        for (int i = 4; i < argc; i++) {
+            uint8_t buf[2048];
+            int n = hex2bin(argv[i], buf, (int)sizeof buf);
+            int r = srtp_unprotect_rtp(&s, buf, n);
+            if (r < 0) { printf("REJECT\n"); continue; }
+            puthex(buf, r);
+        }
+        return 0;
+    }
     return 1;
 }

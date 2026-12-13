@@ -89,8 +89,9 @@ not do.
   `stun_server`, `stun_port`, `tls_verify`, `share_key`, `viewer_url`,
   `max_sessions` default 2); `{"webtorrent":{"action":"share"|"rotate"}}` on
   `POST /control`; error codes 601-607. Audio PCMU from `audio.codec2`. Limits:
-  no TURN (a symmetric NAT on both sides fails), IPv4 only, H.264 only, no
-  talk-back; the camera needs outbound TCP 443 and UDP; the link is the only
+  no TURN (a symmetric NAT on both sides fails), IPv4 only, H.264 only;
+  talk-back from the viewer's Talk button only with `webtorrent.talk = 1` and
+  the backchannel (unreleased, host-tested only); the camera needs outbound TCP 443 and UDP; the link is the only
   access control and the trackers/STUN server see the camera's public IP.
   Tested on a T23 (OpenIMP) with the public trackers, from a browser on the
   same network and from a phone on a mobile network.

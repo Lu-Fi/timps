@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Talk-back over the WebTorrent share session, end to end on loopback.
+
+Like test_wt_e2e.py (local tracker, fake STUN, signed offer), but with media:
+openssl s_client does the DTLS-SRTP handshake through a small UDP relay (so
+the camera sees one address for ICE and DTLS), this script SRTP-protects
+PCMU packets with the exported keys and sends them as the viewer's
+microphone. The sim (USE_BACKCHANNEL) writes what reaches the speaker to
+$TIMPS_SIM_AO, which is compared with the decoded mu-law. No sound anywhere.
+
+usage: scripts/test_wt_talk.py <timpsd-sim built with WebRTC + WebTorrent + backchannel>
+Needs openssl (s_client with -use_srtp/-keymatexport), ffmpeg and python3-cryptography."""
+import hashlib, hmac, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile
+import threading, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_wt_e2e as e2e  # noqa: E402
+from test_wt_e2e import (check, wait, eff_key, info_hash, control, stun_req, FakeStun,  # noqa: E402
+                         Viewer, signed, new_oid, answer_ok, Tracker, HTTP, FAIL)
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes  # noqa: E402
+
+SIM = os.path.abspath(sys.argv[1])
+
+
+# ---------------- SRTP (RFC 3711, AES-CM + HMAC-SHA1-80) ----------------
+def aes_ctr(key, iv, data):
+    e = Cipher(algorithms.AES(key), modes.CTR(iv)).encryptor()
+    return e.update(data) + e.finalize()
+
+
+def kdf(mk, ms, label, n):
+    x = bytearray(ms + b"\0\0")
+    x[7] ^= label
+    return aes_ctr(mk, bytes(x), b"\0" * n)
+
+
+def protect(mk, ms, pkt, roc=0):
+    key, auth, salt = kdf(mk, ms, 0, 16), kdf(mk, ms, 1, 20), kdf(mk, ms, 2, 14)
+    seq = struct.unpack(">H", pkt[2:4])[0]
+    ssrc = struct.unpack(">I", pkt[8:12])[0]
+    v = int.from_bytes(salt + b"\0\0", "big") ^ (ssrc << 64) ^ (((roc << 16) | seq) << 16)
+    out = pkt[:12] + aes_ctr(key, v.to_bytes(16, "big"), pkt[12:])
+    return out + hmac.new(auth, out + struct.pack(">I", roc), hashlib.sha1).digest()[:10]
+
+
+# ---------------- G.711 mu-law ----------------
+def ulaw_dec(b):
+    b = ~b & 0xFF
+    t = ((b & 0x0F) << 3) + 0x84
+    t <<= (b & 0x70) >> 4
+    return (0x84 - t) if b & 0x80 else (t - 0x84)
+
+
+def ulaw_tone(n, f=440):
+    import math
+    out = bytearray()
+    for i in range(n):
+        x = int(8000 * math.sin(2 * math.pi * f * i / 8000))
+        s = 0x80 if x < 0 else 0
+        x = min(abs(x), 32635) + 0x84
+        e = 7
+        while e and not (x & (0x4000 >> (7 - e))):
+            e -= 1
+        out.append(~(s | (e << 4) | ((x >> (e + 3)) & 0x0F)) & 0xFF)
+    return bytes(out)
+
+
+class Relay:
+    """viewer socket <-> s_client: ICE goes out from `sock`, DTLS is relayed."""
+    def __init__(self, sock, cam):
+        self.sock, self.cam = sock, cam
+        self.inner = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.inner.bind(("127.0.0.1", 0))
+        self.inner.settimeout(0.05)
+        self.sock.settimeout(0.05)
+        self.client = None
+        self.stun = []
+        self.on = True
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while self.on:
+            try:
+                d, a = self.inner.recvfrom(4096)
+                self.client = a
+                self.sock.sendto(d, self.cam)
+            except (socket.timeout, OSError):
+                pass
+            try:
+                d, a = self.sock.recvfrom(4096)
+                if 20 <= d[0] <= 63 and self.client:
+                    self.inner.sendto(d, self.client)
+                elif d[0] <= 3:
+                    self.stun.append(d)
+            except (socket.timeout, OSError):
+                pass
+
+
+def main():
+    d = tempfile.mkdtemp(prefix="wt-talk-")
+    cert, keyf, vid = d + "/c.pem", d + "/k.pem", d + "/v.h264"
+    vcert, vkey = d + "/vc.pem", d + "/vk.pem"
+    for c, k in ((cert, keyf), (vcert, vkey)):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                        "-nodes", "-days", "2", "-subj", "/CN=localhost", "-keyout", k, "-out", c],
+                       check=True, capture_output=True)
+    der = subprocess.run(["openssl", "x509", "-in", vcert, "-outform", "DER"], check=True,
+                         capture_output=True).stdout
+    e2e.FP = "sha-256 " + ":".join("%02X" % b for b in hashlib.sha256(der).digest())
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=15",
+                    "-t", "4", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-profile:v", "baseline",
+                    "-g", "15", "-bsf:v", "h264_mp4toannexb", "-f", "h264", vid], check=True)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000",
+                    "-t", "4", "-ac", "1", "-c:a", "aac", "-f", "adts", d + "/a.aac"], check=True)
+    tr = Tracker(0, cert, keyf, interval=60)
+    stun = FakeStun()
+    cfg_key = "viewerkey-123"
+    conf, ao = d + "/timps.conf", d + "/ao.raw"
+    with open(conf, "w") as f:
+        f.write("rtsp.enabled = 0\nhttp.enabled = 1\nhttp.port = %d\nhttp.https = 0\n"
+                "http.tls_cert = %s\nhttp.tls_key = %s\nwebrtc.enabled = 2\n"
+                "video0.enabled = 1\nvideo0.codec = h264\nvideo0.width = 640\nvideo0.height = 360\n"
+                "video0.fps = 15\nvideo1.enabled = 0\njpeg.enabled = 0\nsim.video0 = %s\n"
+                "webtorrent.enabled = 1\nwebtorrent.tracker = wss://localhost:%d\n"
+                "webtorrent.tls_verify = 0\nwebtorrent.stun_server = 127.0.0.1\n"
+                "webtorrent.stun_port = %d\nwebtorrent.share_key = %s\nwebtorrent.max_sessions = 2\n"
+                "webtorrent.talk = 1\n"
+                "audio.enabled = 1\naudio.samplerate = 16000\nsim.audio = %s/a.aac\n"
+                "audio.codec = aac\naudio.codec2 = pcmu\n"
+                "audio.backchannel = 1\naudio.backchannel_rate = 8000\n"
+                % (HTTP, cert, keyf, vid, tr.port, stun.port, cfg_key, d))
+    logf = open(d + "/sim.log", "w")
+    sim = subprocess.Popen([SIM, "-c", conf], stdout=logf, stderr=subprocess.STDOUT, cwd=d,
+                           env=dict(os.environ, TIMPS_SIM_AO=ao))
+    print("sim pid %d, dir %s" % (sim.pid, d))
+    try:
+        run(tr, cfg_key, d, vcert, vkey, ao)
+    finally:
+        sim.send_signal(signal.SIGTERM)
+        try:
+            sim.wait(10)
+        except subprocess.TimeoutExpired:
+            sim.kill()
+        logf.close()
+        tr.close()
+    log = open(d + "/sim.log").read()
+    check("log: talking, then the speaker given back after the mic went quiet",
+          "remote viewer talking" in log and re.search(r"stopped talking \(\d+ packets", log) is not None)
+    check("daemon exited cleanly", sim.returncode == 0, sim.returncode)
+    if FAIL:
+        print("log kept in", d)
+    else:
+        shutil.rmtree(d, ignore_errors=True)
+    print("FAILED: %s" % ", ".join(FAIL) if FAIL else "ALL OK")
+    sys.exit(1 if FAIL else 0)
+
+
+def offer(v, key, ih, cands):
+    sdp = e2e.offer_sdp("VWuf", "viewerpasswordviewerpass", cands)
+    oid = new_oid()
+    v.announce(ih, signed(key, oid, sdp, 0), oid)
+    m = v.answer(oid, 8)
+    return answer_ok(key, oid, m["answer"]["sdp"]) if m else None
+
+
+def run(tr, cfg_key, d, vcert, vkey, ao):
+    key = eff_key(cfg_key)
+    ih = info_hash(key)
+    check("camera announced", bool(wait(lambda: [m for m in e2e.cam_msgs(tr) if m.get("event") == "started"], 15)))
+    st = control().get("webtorrent", {})
+    check("status: talk = 1 (webtorrent.talk, backchannel up, PCMU)", st.get("talk") == 1, st)
+
+    v = Viewer(tr.port)
+    vu = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    vu.bind(("127.0.0.1", 0))
+    rest = offer(v, key, ih, [("127.0.0.1", vu.getsockname()[1])])
+    check("signed offer answered", rest is not None)
+    if not rest:
+        return
+    amsec = rest[rest.find("m=audio"):]
+    check("answer: audio PCMU PT 0 sendrecv, video stays sendonly",
+          re.search(r"m=audio [1-9]\d* UDP/TLS/RTP/SAVPF 0\r\n", amsec) is not None and
+          "a=sendrecv" in amsec and "a=sendonly" in rest[:rest.find("m=audio")], rest)
+    camport = int(re.search(r"m=video (\d+)", rest).group(1))
+    cufrag = re.search(r"a=ice-ufrag:(\S+)", rest).group(1)
+    cpwd = re.search(r"a=ice-pwd:(\S+)", rest).group(1)
+    cam = ("127.0.0.1", camport)
+
+    relay = Relay(vu, cam)
+    req, _ = stun_req(cufrag + ":VWuf", cpwd)
+    vu.sendto(req, cam)
+    check("ICE check answered", bool(wait(lambda: relay.stun, 2)))
+    sc = subprocess.Popen(["openssl", "s_client", "-dtls1_2", "-connect", "127.0.0.1:%d" % relay.inner.getsockname()[1],
+                           "-cert", vcert, "-key", vkey, "-use_srtp", "SRTP_AES128_CM_SHA1_80",
+                           "-keymatexport", "EXTRACTOR-dtls_srtp", "-keymatexportlen", "60"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = b""
+    km = None
+    end = time.time() + 8
+    os.set_blocking(sc.stdout.fileno(), False)
+    while time.time() < end and km is None:
+        try:
+            out += sc.stdout.read() or b""
+        except (BlockingIOError, TypeError):
+            pass
+        m = re.search(rb"Keying material: ?\s*([0-9A-Fa-f]{120})", out)
+        if m:
+            km = bytes.fromhex(m.group(1).decode())
+        time.sleep(0.05)
+    check("DTLS-SRTP handshake through the relay, 60 bytes keying material", km is not None, out[-400:])
+    if not km:
+        sc.kill()
+        return
+    ck, cs = km[:16], km[32:46]          # we are the DTLS client: client key + salt
+    ssrc = 0x7A1C0001
+    pay = ulaw_tone(160 * 40)
+    pkts = [protect(ck, cs, struct.pack(">BBHII", 0x80, 0 | (0x80 if i == 0 else 0), 1000 + i,
+                                        160 * i, ssrc) + pay[160 * i:160 * (i + 1)])
+            for i in range(40)]
+    for p in pkts:
+        vu.sendto(p, cam)
+        time.sleep(0.02)
+    # replays and a forged packet must not reach the speaker
+    for p in pkts[:5]:
+        vu.sendto(p, cam)
+    forged = bytearray(pkts[-1])
+    forged[3] ^= 0x55
+    vu.sendto(bytes(forged), cam)
+    time.sleep(0.5)
+    want = [ulaw_dec(b) for b in pay]
+    raw = open(ao, "rb").read() if os.path.exists(ao) else b""
+    got = list(struct.unpack("<%dh" % (len(raw) // 2), raw[:len(raw) // 2 * 2]))
+    check("speaker got exactly the 40 decoded packets (%d samples), replays and forgery dropped" % len(got),
+          got == want, (len(got), len(want)))
+    time.sleep(1.5)                       # WRTC_TALK_IDLE_US: speaker given back
+    sc.kill()
+
+    control({"webtorrent": {"talk": 0}})
+    time.sleep(1.5)
+    v2 = Viewer(tr.port)
+    rest = offer(v2, key, ih, [("127.0.0.1", 50000)])
+    check("webtorrent.talk = 0 (live): audio answered sendonly again",
+          rest is not None and "a=sendrecv" not in rest and control().get("webtorrent", {}).get("talk") == 0,
+          rest)
+
+
+if __name__ == "__main__":
+    main()

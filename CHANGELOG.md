@@ -6,6 +6,21 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- WebTorrent remote viewing: talk-back from the viewer page's Talk button to
+  the camera speaker, as raptor has it. New key `webtorrent.talk` (default `0`,
+  live). With it, a backchannel build (`USE_BACKCHANNEL`) and
+  `audio.backchannel = 1`, a remote viewer whose audio is PCMU gets the audio
+  answered `sendrecv`; timps decrypts the browser's SRTP (tag check, 64-packet
+  replay window), decodes the mu-law and plays it through the backchannel
+  speaker path, one talker at a time with RTSP backchannel and `/talk`. Part
+  of the optional WebTorrent build only; LAN WHEP is unchanged. Whoever has the
+  link can then also speak through the camera. `GET /control` `webtorrent.talk`
+  shows the effective value. Host test `make test-wt-talk` (DTLS-SRTP from
+  openssl s_client, PCMU into a file-backed sim speaker); not yet tested on a
+  camera. About +2.5 KB code on T31 in a WebTorrent + backchannel build.
+
 ### Fixed
 
 - Day/night: with `daynight.enabled = 1` and `image.running_mode = 0`, timps
