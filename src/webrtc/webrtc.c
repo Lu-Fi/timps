@@ -96,7 +96,7 @@
  * (AO clock slower than ours). */
 #define WRTC_TALK_BACKLOG_US (200 * 1000LL)
 #define WRTC_TALK_LAG_US     (40 * 1000LL)
-#define WRTC_TALK_BLOCK_US   (5 * 1000LL)
+#define WRTC_TALK_BLOCK_US   (15 * 1000LL)
 #define WRTC_TALK_SKIP_US    (100 * 1000LL)
 /* speaker could not be opened: try again after this */
 #define WRTC_TALK_FAIL_US    (3000 * 1000LL)

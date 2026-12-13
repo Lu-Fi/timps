@@ -1621,10 +1621,12 @@ replay window, decodes the mu-law and feeds the backchannel speaker path
 blocks once the AO ring (6 x 40 ms) is full, so the receive side keeps the
 ring short: audio is accepted at most 200 ms ahead of the wall clock, the
 schedule restarts after a receive gap of more than 40 ms, and a write that
-blocked more than 5 ms drops the next 100 ms of audio. The log line
+blocked more than 15 ms drops the next 100 ms of audio. The log line
 `<sid>: remote viewer stopped talking (N packets, M dropped, longest speaker
 write X ms)` shows the result per talk burst; the first write of a burst also
-opens the AO. With the speaker off or the AO failing, talk-back pauses 3 s
+opens the AO, and a play-queue clip that is draining holds the speaker lock
+(up to ~0.7 s on vendor libimp) - both run on the session thread, not yet
+measured on a camera. With the speaker off or the AO failing, talk-back pauses 3 s
 and the election is given back. With Opus answered there is no talk-back (no
 Opus decoder). LAN WHEP answers stay `sendonly`.
 For comparison, raptor `rwd` c807eae (`rwd_sdp.c:381-395`) answers G.711 only when the relayed m-line lists PT 0/8; a raptor build without Opus keeps its wire codec with a warning, a build with Opus answers Opus.

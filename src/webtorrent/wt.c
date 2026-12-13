@@ -416,6 +416,8 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     int rc = ans ? webrtc_answer_remote(sdp, lip, &rm, ans, WT_ANS_CAP - 96, sid, sizeof sid)
                  : 503;
     pthread_mutex_lock(&g_wt.mx);
+    /* webtorrent.talk went off while this offer was being answered */
+    int talk_off = talk && !g_wt.talk;
     /* refusals in their own ring: they must not push answered ids out */
     wt_replay_add(rc == 201 ? &g_wt.replay : &g_wt.refused, oid);
     int stale = g_wt.key_gen != gen;
@@ -428,6 +430,7 @@ static void trk_offer(wt_trk *t, wt_ws *ws, const char *m, const char *e,
     else if (rc == WRTC_NO_H264) g_wt.n.no_h264++;
     else if (rc != 201) g_wt.n.failed++;
     pthread_mutex_unlock(&g_wt.mx);
+    if (talk_off) webrtc_remote_talk_off();
     if (rm.srflx_ok == 0 && ms_ratelog_due(&rl_fail, &muted))
         LOGW(MOD, "no reply from the STUN server: answering with the host "
                   "candidate only, remote viewers behind NAT may not connect (+%u)", muted);
