@@ -21,8 +21,12 @@ semantic versioning.
   of the optional WebTorrent build only; LAN WHEP is unchanged. Whoever has the
   link can then also speak through the camera. `GET /control` `webtorrent.talk`
   shows the effective value. Host test `make test-wt-talk` (DTLS-SRTP from
-  openssl s_client, PCMU into a file-backed sim speaker); not yet tested on a
-  camera. About +3.1 KB code on T31 in a WebTorrent + backchannel build.
+  openssl s_client, PCMU into a file-backed sim speaker). Tested on a T31
+  (OpenIMP) over a local tracker with a scripted client and with Chrome
+  (speaker muted): talk-back plays, the speaker is given back; opening the AO
+  takes ~240 ms and closing it ~175 ms on the session thread, once per talk
+  burst. Not yet tested over the public trackers or with vendor libimp.
+  About +3.1 KB code on T31 in a WebTorrent + backchannel build.
 
 ### Fixed
 

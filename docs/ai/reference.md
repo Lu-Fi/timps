@@ -1021,7 +1021,8 @@ State plainly:
   with the backchannel and `audio.backchannel = 1` at boot answers the audio
   `sendrecv`; the viewer's Talk button then sends PCMU to the camera speaker.
   Whoever has the link can then also speak through the camera. Host-tested
-  (`make test-wt-talk`), not yet on a camera.
+  (`make test-wt-talk`) and tested on a T31 (OpenIMP) over a local tracker
+  with Chrome; not yet over the public trackers or with vendor libimp.
 - Differences from raptor `rwd` c807eae (wire format unchanged): both default
   trackers at once, WebSocket keepalive and re-announce, a fresh STUN query per
   viewer, repeated hole-punch checks, a persisted key, rotation that re-joins

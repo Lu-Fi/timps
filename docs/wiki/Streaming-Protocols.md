@@ -395,8 +395,11 @@ hole-punch checks to the viewer's candidates.
   page then shows its Talk button and the viewer's microphone goes to the
   camera speaker as PCMU. Then whoever has the link can also speak through the
   camera. One talker at a time across RTSP backchannel, `/talk` and remote
-  viewers. Tested on a host build (DTLS-SRTP from openssl, PCMU into a file);
-  not yet on a camera.
+  viewers. Tested on a host build (DTLS-SRTP from openssl, PCMU into a file)
+  and on a T31 camera (OpenIMP) over a local tracker with a scripted client
+  and with Chrome (speaker muted, digital silence). Opening the speaker at
+  the start of a talk burst takes ~240 ms and closing it ~175 ms on the
+  session's media thread; the video waits that long once per burst.
 - At most `webtorrent.max_sessions` remote viewers (default `2`, max `4`), out
   of the 4 WebRTC slots shared with LAN WHEP viewers; a further viewer is not
   answered, nobody is evicted.

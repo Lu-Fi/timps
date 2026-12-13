@@ -1625,8 +1625,9 @@ blocked more than 15 ms drops the next 100 ms of audio. The log line
 `<sid>: remote viewer stopped talking (N packets, M dropped, longest speaker
 write X ms)` shows the result per talk burst; the first write of a burst also
 opens the AO, and a play-queue clip that is draining holds the speaker lock
-(up to ~0.7 s on vendor libimp) - both run on the session thread, not yet
-measured on a camera. With the speaker off or the AO failing, talk-back pauses 3 s
+(up to ~0.7 s on vendor libimp) - both run on the session thread. Measured on
+a T31 (OpenIMP): AO open ~240 ms (the longest speaker write), close ~175 ms,
+once per talk burst; no further blocking while talking. With the speaker off or the AO failing, talk-back pauses 3 s
 and the election is given back. With Opus answered there is no talk-back (no
 Opus decoder). LAN WHEP answers stay `sendonly`.
 For comparison, raptor `rwd` c807eae (`rwd_sdp.c:381-395`) answers G.711 only when the relayed m-line lists PT 0/8; a raptor build without Opus keeps its wire codec with a warning, a build with Opus answers Opus.
