@@ -1557,7 +1557,7 @@ server sees the public IP. **The link is the only access control.**
 | `webtorrent.share_key` | string[32] | `""` | 8..26 characters 0x21..0x7e (no space), else `error: 606` | **file-only**, or the share/rotate actions | **Secret.** Never in `GET /control`, the POST echo, `/events` or the log. Empty = 20 random `[a-zA-Z0-9]` generated at the first enable and written to `/etc/timps.conf` (raptor makes a new one at each start). The link key is raptor's 4-character prefix (an XOR fold of the key into `[a-z0-9]`) + `_` + this key, so the same configured key gives the same room and link on raptor and timps. |
 | `webtorrent.viewer_url` | string[160] | `https://viewer.thingino.com/share.html` | — | live | Base of the link the share action returns: `<viewer_url>#key=<link key>` (the key rides in the URL fragment, which browsers do not send to the web server; the page's JavaScript reads it). |
 | `webtorrent.max_sessions` | int | `2` | 1..4 | live | Remote viewers at once, out of the 4 WebRTC slots shared with LAN WHEP. A further offer is not answered (`counters.full`); nobody is evicted. |
-| `webtorrent.talk` | bool | `0` | — | live (next offer) | Talk-back: the viewer's microphone (Talk button on viewer.thingino.com) to the camera speaker. Needs a build with the backchannel (`USE_BACKCHANNEL`, thingino audio preset with backchannel) and `audio.backchannel = 1` at boot; remote audio must be PCMU (`webtorrent.talk` in `GET /control` is the effective value). The audio m-section is then answered `sendrecv`. **Whoever has the link can then speak through the camera.** One talker at a time with RTSP backchannel and `/talk` (the first holds the speaker; given back 1 s after the viewer's mic goes quiet). |
+| `webtorrent.talk` | bool | `0` | — | live (next offer) | Talk-back: the viewer's microphone (Talk button on viewer.thingino.com) to the camera speaker. Needs a build with the backchannel (`USE_BACKCHANNEL`, Kconfig `BR2_PACKAGE_TIMPS_BACKCHANNEL`), `audio.backchannel = 1` at boot and `audio.spk_enabled = 1`; remote audio must be PCMU (`webtorrent.talk` in `GET /control` is the effective value). The audio m-section of a new offer is then answered `sendrecv`. Switching it to `0` also stops talk-back on running sessions within about a second (their SDP stays `sendrecv`, the audio is dropped). **Whoever has the link can then speak through the camera.** One talker at a time with RTSP backchannel and `/talk` (the first holds the speaker; given back 1 s after the viewer's mic goes quiet). |
 
 Actions (`POST /control`, same access rules as every POST):
 
@@ -1584,8 +1584,8 @@ STUN answer), `trackers[]` (`url`, `state` `connecting`/`announced`/`backoff`,
 Limits to state plainly: no TURN (a symmetric NAT on either side, e.g. some
 mobile networks, can defeat the direct path), IPv4 only, H.264 only (stream
 `a=x-raptor-stream:1` = `video1`, falling back to the other stream when the
-chosen one is not a running H.264 stream), no talk-back (answers are
-`sendonly`), max 10 offers per second per tracker, tracker messages up to
+chosen one is not a running H.264 stream), talk-back only with
+`webtorrent.talk = 1` (below), max 10 offers per second per tracker, tracker messages up to
 16 KB (the offer with its JSON escapes). Replay protection keeps the last 128
 answered and 128 refused `offer_id`s in RAM; an older one, or any after a
 restart, is answered again (the protocol has no timestamp). Such a replay gets
@@ -1617,9 +1617,16 @@ and the offer's audio is `sendrecv` (share.js offers it so), the answer says
 `a=sendrecv`, the viewer page shows its Talk button and the browser sends PCMU
 RTP on the same DTLS-SRTP session. timps checks the SRTP tag and a 64-packet
 replay window, decodes the mu-law and feeds the backchannel speaker path
-(`bc_feed_pcm`). Audio accepted ahead of the wall clock is capped at 200 ms;
-more is dropped. With Opus answered there is no talk-back (no Opus decoder).
-LAN WHEP answers stay `sendonly`.
+(`bc_feed_pcm`). The speaker write runs on the session's media thread and
+blocks once the AO ring (6 x 40 ms) is full, so the receive side keeps the
+ring short: audio is accepted at most 200 ms ahead of the wall clock, the
+schedule restarts after a receive gap of more than 40 ms, and a write that
+blocked more than 5 ms drops the next 100 ms of audio. The log line
+`<sid>: remote viewer stopped talking (N packets, M dropped, longest speaker
+write X ms)` shows the result per talk burst; the first write of a burst also
+opens the AO. With the speaker off or the AO failing, talk-back pauses 3 s
+and the election is given back. With Opus answered there is no talk-back (no
+Opus decoder). LAN WHEP answers stay `sendonly`.
 For comparison, raptor `rwd` c807eae (`rwd_sdp.c:381-395`) answers G.711 only when the relayed m-line lists PT 0/8; a raptor build without Opus keeps its wire codec with a warning, a build with Opus answers Opus.
 
 ---

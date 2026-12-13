@@ -270,8 +270,7 @@ static void iv_build(uint8_t iv[16], const uint8_t salt[14],
 
 /* ---------------- SRTP ---------------- */
 
-/* RTP header length incl. CSRCs and the extension, or -1 */
-static int rtp_hlen(const uint8_t *p, int len)
+int srtp_rtp_hlen(const uint8_t *p, int len)
 {
     if (len < 12) return -1;
     int hlen = 12 + 4 * (p[0] & 0x0F);
@@ -285,7 +284,7 @@ static int rtp_hlen(const uint8_t *p, int len)
 int srtp_protect_rtp(srtp_session *s, uint8_t *p, int len, int cap)
 {
     if (!s->ready || cap < len + SRTP_TAG_LEN) return -1;
-    int hlen = rtp_hlen(p, len);
+    int hlen = srtp_rtp_hlen(p, len);
     if (hlen < 0) return -1;
 
     uint32_t ssrc = rd32(p + 8);
@@ -322,7 +321,7 @@ int srtp_unprotect_rtp(srtp_session *s, uint8_t *p, int len)
 {
     if (!s->ready || len < 12 + SRTP_TAG_LEN) return -1;
     int n = len - SRTP_TAG_LEN;
-    int hlen = rtp_hlen(p, n);
+    int hlen = srtp_rtp_hlen(p, n);
     if (hlen < 0) return -1;
 
     uint32_t ssrc = rd32(p + 8);

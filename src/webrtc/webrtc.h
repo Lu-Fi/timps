@@ -46,7 +46,7 @@ int  webrtc_delete(const char *id);
 typedef struct {
     int stream;                       /* a=x-raptor-stream; -1 = none */
     int max_remote;                   /* webtorrent.max_sessions */
-    int talk;                         /* in: talk-back allowed; out: answered sendrecv */
+    int talk;                         /* talk-back allowed (webtorrent.talk) */
     const struct sockaddr_in *stun;   /* resolved STUN server, NULL = no query */
     /* out */
     int  srflx_ok;                    /* -1 not tried, 0 failed, 1 ok */
@@ -69,6 +69,9 @@ int  webrtc_remote_sessions(void);
 /* End every remote session (rotate, disable); LAN WHEP sessions stay.
  * Returns how many were asked to stop. */
 int  webrtc_close_remote(void);
+/* webtorrent.talk went off: running remote sessions stop taking talk-back
+ * (their SDP stays sendrecv; the RTP is dropped and the speaker given back). */
+void webrtc_remote_talk_off(void);
 /* What a remote answer now carries as audio: "pcmu" (audio.codec or
  * audio.codec2), else "opus" (audio.codec = opus, USE_STREAM_OPUS), else
  * "none" (a PCMA source is not in the viewer's offer). */

@@ -330,11 +330,15 @@ static int json_id(const char *m, const char *e, const char *name, uint8_t out[W
     return (n >= 0 && wt_utf8_bin(s, (size_t)n, out, WT_ID_LEN) == 0) ? 0 : -1;
 }
 
-/* webtorrent.talk only counts when the backchannel was set up at boot */
+/* webtorrent.talk only counts with the backchannel set up at boot and the
+ * speaker on */
 static int wt_talk_ok(int cfg_talk)
 {
 #ifdef USE_BACKCHANNEL
-    return cfg_talk && bc_available();
+    config_str_lock();
+    int spk = g_cfg.audio.spk_enabled;
+    config_str_unlock();
+    return cfg_talk && spk && bc_available();
 #else
     (void)cfg_talk;
     return 0;
@@ -809,6 +813,7 @@ void wt_tick(void)
     zeroize(c.share_key, sizeof c.share_key);
     int rtc = webrtc_available();
     int want = c.enabled && rtc && keyok;
+    int talk = wt_talk_ok(c.talk), talk_off;
 
     pthread_mutex_lock(&g_wt.mx);
     int err = !c.enabled ? 0 : !rtc ? ERR_WT_NO_WEBRTC : !keyok ? ERR_WT_KEY : 0;
@@ -833,7 +838,8 @@ void wt_tick(void)
         g_wt.stun_gen++;
     }
     g_wt.max_sessions = c.max_sessions;
-    g_wt.talk = wt_talk_ok(c.talk);
+    talk_off = g_wt.talk && !talk;
+    g_wt.talk = talk;
     if (g_wt.running && (!want || strcmp(c.tracker, g_wt.trackers) ||
                          c.tls_verify != g_wt.verify)) {
         stop_all();
@@ -850,6 +856,7 @@ void wt_tick(void)
             g_wt.cc[i] = NULL;
         }
     pthread_mutex_unlock(&g_wt.mx);
+    if (talk_off) webrtc_remote_talk_off();
     /* an old link or a switched-off feature must not keep a viewer */
     if (!want || rekeyed) {
         int n = webrtc_close_remote();
@@ -948,6 +955,7 @@ int wt_status_json(char *buf, size_t cap)
     ms_json_esc(c.viewer_url, jv, sizeof jv);
     int sessions = webrtc_remote_sessions();
     const char *audio = webrtc_remote_audio();
+    int talk = c.enabled && wt_talk_ok(c.talk) && !strcmp(audio, "pcmu");
     size_t o = 0;
 #define WAPP(...) do { int _n = snprintf(buf + (o < cap ? o : cap), o < cap ? cap - o : 0, \
                                          __VA_ARGS__); if (_n > 0) o += (size_t)_n; } while (0)
@@ -959,7 +967,7 @@ int wt_status_json(char *buf, size_t cap)
          "\"srflx_last\":\"%s\",\"trackers\":[",
          c.enabled, !c.enabled ? "off" : g_wt.state_err ? "error" : "on", g_wt.state_err,
          jt, js, c.stun_port, c.tls_verify, jv, c.max_sessions, sessions,
-         audio, wt_talk_ok(c.talk) && !strcmp(audio, "pcmu"), g_wt.srflx_last);
+         audio, talk, g_wt.srflx_last);
     int first = 1;
     int64_t now = ms_now_us();
     for (int i = 0; i < WT_SLOTS; i++) {

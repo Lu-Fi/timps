@@ -122,6 +122,8 @@ int srtp_unprotect_rtcp(srtp_session *s, uint8_t *p, int len);
  * tag; -1 for a bad tag, a replay, a packet older than the window, or a sender
  * SSRC past SRTP_MAX_IN_STREAMS. */
 int srtp_unprotect_rtp(srtp_session *s, uint8_t *p, int len);
+/* RTP header length incl. CSRCs and the extension, or -1 */
+int srtp_rtp_hlen(const uint8_t *p, int len);
 
 /* RFC 3711 4.3.1 key derivation (kdr = 0), exposed for scripts/test_srtp.c. */
 void srtp_kdf(const uint8_t master_key[16], const uint8_t master_salt[14],

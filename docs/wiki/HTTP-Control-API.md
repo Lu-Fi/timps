@@ -643,7 +643,7 @@ the `share`/`rotate` replies carry it.
 | `error` | `0`, or the 6xx code (below) for the feature as a whole. |
 | `sessions` | Remote viewers now. |
 | `audio` | What a remote viewer gets now: `pcmu`, `pcma`, `opus` or `none` (video only). |
-| `talk` | `1` when a new remote viewer gets talk-back: `webtorrent.talk = 1`, backchannel up since boot, `audio` is `pcmu`. |
+| `talk` | `1` when a new remote viewer gets talk-back: `webtorrent.enabled = 1`, `webtorrent.talk = 1`, backchannel up since boot, `audio.spk_enabled = 1`, `audio` is `pcmu`. |
 | `srflx_last` | The camera's public address from the last STUN answer; empty when none came. |
 | `trackers[]` | Per tracker: `url`, `state` (`connecting`/`announced`/`backoff`), `since` (seconds in that state), `last_error` (6xx, kept until the next success). |
 | `counters` | `offers`, `answered`, `bad_auth` (signed with another key, e.g. an old link), `replay`, `full` (no free slot), `no_h264`, `oversize`, `stun_fail`, `malformed`, `rate_limited`, `failed`. |

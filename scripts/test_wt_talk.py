@@ -123,7 +123,7 @@ def main():
                 "video0.fps = 15\nvideo1.enabled = 0\njpeg.enabled = 0\nsim.video0 = %s\n"
                 "webtorrent.enabled = 1\nwebtorrent.tracker = wss://localhost:%d\n"
                 "webtorrent.tls_verify = 0\nwebtorrent.stun_server = 127.0.0.1\n"
-                "webtorrent.stun_port = %d\nwebtorrent.share_key = %s\nwebtorrent.max_sessions = 2\n"
+                "webtorrent.stun_port = %d\nwebtorrent.share_key = %s\nwebtorrent.max_sessions = 3\n"
                 "webtorrent.talk = 1\n"
                 "audio.enabled = 1\naudio.samplerate = 16000\nsim.audio = %s/a.aac\n"
                 "audio.codec = aac\naudio.codec2 = pcmu\n"
@@ -144,8 +144,8 @@ def main():
         logf.close()
         tr.close()
     log = open(d + "/sim.log").read()
-    check("log: talking, then the speaker given back after the mic went quiet",
-          "remote viewer talking" in log and re.search(r"stopped talking \(\d+ packets", log) is not None)
+    check("log: talking and the speaker-write time", "remote viewer talking" in log and
+          "longest speaker write" in log)
     check("daemon exited cleanly", sim.returncode == 0, sim.returncode)
     if FAIL:
         print("log kept in", d)
@@ -214,35 +214,88 @@ def run(tr, cfg_key, d, vcert, vkey, ao):
     ck, cs = km[:16], km[32:46]          # we are the DTLS client: client key + salt
     ssrc = 0x7A1C0001
     pay = ulaw_tone(160 * 40)
-    pkts = [protect(ck, cs, struct.pack(">BBHII", 0x80, 0 | (0x80 if i == 0 else 0), 1000 + i,
-                                        160 * i, ssrc) + pay[160 * i:160 * (i + 1)])
-            for i in range(40)]
-    for p in pkts:
+
+    def pkts(seq0, n, data=pay):
+        return [protect(ck, cs, struct.pack(">BBHII", 0x80, 0x80 if i == 0 else 0, seq0 + i,
+                                            160 * (seq0 + i), ssrc) + data[160 * i:160 * (i + 1)])
+                for i in range(n)]
+
+    def speaker():
+        raw = open(ao, "rb").read() if os.path.exists(ao) else b""
+        return list(struct.unpack("<%dh" % (len(raw) // 2), raw[:len(raw) // 2 * 2]))
+
+    def sim_log():
+        return open(d + "/sim.log").read()
+
+    want = [ulaw_dec(b) for b in pay]
+    first = pkts(1000, 40)
+    for p in first:
         vu.sendto(p, cam)
         time.sleep(0.02)
-    # replays and a forged packet must not reach the speaker
-    for p in pkts[:5]:
+    for p in first[:5]:                   # replays
         vu.sendto(p, cam)
-    forged = bytearray(pkts[-1])
+    forged = bytearray(first[-1])
     forged[3] ^= 0x55
     vu.sendto(bytes(forged), cam)
+    other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    other.bind(("127.0.0.1", 0))
+    for p in pkts(2000, 10):              # valid, but not from the bound peer
+        other.sendto(p, cam)
+        time.sleep(0.02)
+    time.sleep(0.3)
+    got = speaker()
+    check("speaker got exactly the 40 decoded packets (%d samples); replays, a forgery and "
+          "packets from another address dropped" % len(got), got == want, (len(got), len(want)))
+
+    time.sleep(1.5)                       # WRTC_TALK_IDLE_US
+    check("speaker given back 1 s after the mic went quiet, session still up",
+          re.search(r"stopped talking \(40 packets, 0 dropped", sim_log()) is not None and sc.poll() is None)
+
+    n0 = len(got)
+    bpay = os.urandom(160 * 40)           # unique blocks (the tone repeats every 5)
+    burst = pkts(3000, 40, bpay)
+    for p in burst:                       # 800 ms of audio at once
+        vu.sendto(p, cam)
     time.sleep(0.5)
-    want = [ulaw_dec(b) for b in pay]
-    raw = open(ao, "rb").read() if os.path.exists(ao) else b""
-    got = list(struct.unpack("<%dh" % (len(raw) // 2), raw[:len(raw) // 2 * 2]))
-    check("speaker got exactly the 40 decoded packets (%d samples), replays and forgery dropped" % len(got),
-          got == want, (len(got), len(want)))
-    time.sleep(1.5)                       # WRTC_TALK_IDLE_US: speaker given back
-    sc.kill()
+    got = speaker()[n0:]
+    acc = len(got) // 160
+    bwant = [ulaw_dec(b) for b in bpay]
+    blocks = [bwant[160 * i:160 * (i + 1)] for i in range(40)]
+    idx = [blocks.index(got[160 * k:160 * (k + 1)]) if got[160 * k:160 * (k + 1)] in blocks else -1
+           for k in range(acc)]
+    check("a burst is capped at ~200 ms ahead of the clock (%d of 40 packets played, in order)" % acc,
+          9 <= acc <= 13 and len(got) == acc * 160 and -1 not in idx and idx == sorted(set(idx)),
+          (acc, idx))
+    time.sleep(1.5)
+
+    r = e2e.urllib.request.Request("http://127.0.0.1:%d/webrtc/whep" % HTTP, method="POST",
+                                   headers={"Content-Type": "application/sdp"},
+                                   data=e2e.offer_sdp("WHuf", "whepwhepwhepwhepwhepwhep", [])
+                                   .replace("SAVPF 111", "SAVPF 0").replace("a=rtpmap:111 opus/48000/2",
+                                                                            "a=rtpmap:0 PCMU/8000").encode())
+    try:
+        wa = e2e.urllib.request.urlopen(r, timeout=10).read().decode()
+    except Exception as ex:  # noqa: BLE001
+        wa = "error %s" % ex
+    check("LAN WHEP with webtorrent.talk = 1: audio PCMU answered sendonly",
+          "a=rtpmap:0 PCMU/8000" in wa and "a=sendrecv" not in wa, wa[:400])
 
     control({"webtorrent": {"talk": 0}})
-    time.sleep(1.5)
+    time.sleep(1.5)                       # wt.c re-reads the config each second
+    n0 = len(speaker())
+    for p in pkts(4000, 10):
+        vu.sendto(p, cam)
+        time.sleep(0.02)
+    time.sleep(0.3)
+    check("webtorrent.talk = 0 stops talk-back on the running session",
+          len(speaker()) == n0, len(speaker()) - n0)
+    sc.kill()
+
     v2 = Viewer(tr.port)
     rest = offer(v2, key, ih, [("127.0.0.1", 50000)])
-    check("webtorrent.talk = 0 (live): audio answered sendonly again",
+    check("webtorrent.talk = 0: a new offer gets audio sendonly",
           rest is not None and "a=sendrecv" not in rest and control().get("webtorrent", {}).get("talk") == 0,
           rest)
-
 
 if __name__ == "__main__":
     main()

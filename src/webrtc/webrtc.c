@@ -88,11 +88,18 @@
 #define WEBRTC_PRIO_SRFLX 1694498815u
 #endif
 #ifdef WRTC_TALK
-/* Talk-back from a remote viewer. The speaker write blocks once the AO ring
- * (6 x 40 ms) is full and runs on this media thread, so audio accepted ahead
- * of the wall clock stays below the ring size. */
+/* Talk-back from a remote viewer. The speaker write runs on this media thread
+ * and blocks once the AO ring (6 x 40 ms) is full. So: accepted audio stays
+ * at most BACKLOG ahead of the wall clock, the schedule restarts whenever it
+ * falls LAG behind (the AO ran dry during a receive gap), and a write that
+ * blocked longer than BLOCK drops the next SKIP of audio to drain the ring
+ * (AO clock slower than ours). */
 #define WRTC_TALK_BACKLOG_US (200 * 1000LL)
-#define WRTC_TALK_RESYNC_US  (2000 * 1000LL)
+#define WRTC_TALK_LAG_US     (40 * 1000LL)
+#define WRTC_TALK_BLOCK_US   (5 * 1000LL)
+#define WRTC_TALK_SKIP_US    (100 * 1000LL)
+/* speaker could not be opened: try again after this */
+#define WRTC_TALK_FAIL_US    (3000 * 1000LL)
 /* no talk packet this long: give the speaker back (mic off in the viewer) */
 #define WRTC_TALK_IDLE_US    (1000 * 1000LL)
 #define WRTC_TALK_MAX        1024     /* samples per packet */
@@ -139,10 +146,11 @@ typedef struct {
     int                npunch;
 #endif
 #ifdef WRTC_TALK
-    int                talk;              /* audio answered sendrecv */
+    volatile int       talk;              /* answered sendrecv; 0 = webtorrent.talk went off */
     int                talk_held;         /* holds the backchannel election */
-    int                talk_busy;         /* "speaker busy" logged */
-    int64_t            talk_last_us, talk_t0_us, talk_acc_us;
+    int                talk_busy;         /* "speaker busy" / "no speaker" logged */
+    int64_t            talk_last_us, talk_t0_us, talk_acc_us, talk_skip_us;
+    int64_t            talk_blk_max;      /* longest speaker write this burst */
     unsigned           talk_pkts, talk_drop;
 #endif
 } wrtc_session;
@@ -565,12 +573,8 @@ static void handle_rtcp(wrtc_session *s, const uint8_t *p, int len)
 /* One authenticated, decrypted RTP packet from the viewer's microphone. */
 static void talk_rx(wrtc_session *s, const uint8_t *p, int len)
 {
-    int hlen = 12 + 4 * (p[0] & 0x0F);
-    if (p[0] & 0x10) {
-        if (len < hlen + 4) return;
-        hlen += 4 + 4 * (((int)p[hlen + 2] << 8) | p[hlen + 3]);
-    }
-    if ((p[1] & 0x7F) != s->apt || hlen >= len) return;
+    int hlen = srtp_rtp_hlen(p, len);
+    if (hlen < 0 || hlen >= len || (p[1] & 0x7F) != s->apt) return;
     int plen = len - hlen;
     if (p[0] & 0x20) {                          /* padding */
         int pad = p[len - 1];
@@ -580,7 +584,8 @@ static void talk_rx(wrtc_session *s, const uint8_t *p, int len)
     if (plen <= 0 || plen > WRTC_TALK_MAX) return;
 
     int64_t now = ms_now_us(), fus = (int64_t)plen * 125;   /* 8 kHz */
-    if (!s->talk_t0_us || now - (s->talk_t0_us + s->talk_acc_us) > WRTC_TALK_RESYNC_US) {
+    if (now < s->talk_skip_us) { s->talk_drop++; return; }
+    if (!s->talk_t0_us || now > s->talk_t0_us + s->talk_acc_us + WRTC_TALK_LAG_US) {
         s->talk_t0_us = now;
         s->talk_acc_us = 0;
     }
@@ -592,15 +597,30 @@ static void talk_rx(wrtc_session *s, const uint8_t *p, int len)
 
     int16_t pcm[WRTC_TALK_MAX];
     g711_ulaw_decode(p + hlen, (size_t)plen, pcm);
-    if (bc_feed_pcm(s, pcm, plen, 8000)) {
+    int r = bc_feed_pcm(s, pcm, plen, 8000);
+    int64_t blk = ms_now_us() - now;
+    if (r > 0) {
         if (!s->talk_held) LOGI(MOD, "%s: remote viewer talking", s->id);
+        else if (blk > WRTC_TALK_BLOCK_US) {   /* the first write also opens the AO */
+            s->talk_skip_us = now + blk + WRTC_TALK_SKIP_US;
+            s->talk_t0_us = 0;
+        }
+        if (blk > s->talk_blk_max) s->talk_blk_max = blk;
         s->talk_held = 1;
         s->talk_busy = 0;
         s->talk_last_us = now;
         s->talk_pkts++;
-    } else if (!s->talk_busy) {
-        LOGI(MOD, "%s: talk-back dropped, another talker holds the speaker", s->id);
+    } else {
+        if (!s->talk_busy)
+            LOGI(MOD, "%s: talk-back dropped, %s", s->id, r < 0
+                 ? "the speaker is off or cannot be opened"
+                 : "another talker holds the speaker");
         s->talk_busy = 1;
+        if (r < 0) {
+            /* we hold the election: hand it back, retry later */
+            bc_release(s);
+            s->talk_skip_us = now + WRTC_TALK_FAIL_US;
+        }
     }
 }
 
@@ -608,10 +628,12 @@ static void talk_release(wrtc_session *s)
 {
     if (!s->talk_held) return;
     bc_release(s);
+    LOGI(MOD, "%s: remote viewer stopped talking (%u packets, %u dropped, "
+              "longest speaker write %lld ms)", s->id, s->talk_pkts, s->talk_drop,
+         (long long)(s->talk_blk_max / 1000));
     s->talk_held = 0;
-    s->talk_t0_us = 0;
-    LOGI(MOD, "%s: remote viewer stopped talking (%u packets, %u dropped)",
-         s->id, s->talk_pkts, s->talk_drop);
+    s->talk_t0_us = s->talk_blk_max = 0;
+    s->talk_pkts = s->talk_drop = 0;
 }
 #endif
 
@@ -832,6 +854,8 @@ static void *sess_thread(void *arg)
                     else if (ok && s->talk) {
                         int pl = srtp_unprotect_rtp(&s->srtp, buf, n);
                         if (pl > 0) {
+                            /* authenticated, from the bound peer: as good
+                             * as a consent check */
                             last_rx = ms_now_us();
                             talk_rx(s, buf, pl);
                         }
@@ -886,7 +910,7 @@ static void *sess_thread(void *arg)
             rtp_maybe_sr(&s->vtrack, now);
             if (s->have_audio) rtp_maybe_sr(&s->atrack, now);
 #ifdef WRTC_TALK
-            if (s->talk_held && now - s->talk_last_us > WRTC_TALK_IDLE_US)
+            if (s->talk_held && (!s->talk || now - s->talk_last_us > WRTC_TALK_IDLE_US))
                 talk_release(s);
 #endif
         }
@@ -1241,7 +1265,6 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
     if (am && am->accept) { s->have_audio = 1; s->apt = apt; s->asrc = asrc; }
 #ifdef WRTC_TALK
     s->talk = talk;
-    if (rm) rm->talk = talk;
 #endif
 #ifdef USE_STREAM_OPUS
     s->acodec = acodec;
@@ -1508,6 +1531,16 @@ int webrtc_close_remote(void)
         }
     pthread_mutex_unlock(&g_mx);
     return n;
+}
+
+void webrtc_remote_talk_off(void)
+{
+#ifdef WRTC_TALK
+    pthread_mutex_lock(&g_mx);
+    for (int i = 0; i < WEBRTC_MAX_SESSIONS; i++)
+        if (g_sess[i].used && g_sess[i].remote) g_sess[i].talk = 0;
+    pthread_mutex_unlock(&g_mx);
+#endif
 }
 
 int webrtc_remote_sessions(void)

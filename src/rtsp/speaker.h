@@ -24,7 +24,8 @@ void speaker_configure(int out_rate);
  * preempting any in-flight play; frames from other owners are dropped until the
  * owner releases. `pcm` is mono int16 at src_rate; `owner` is any stable
  * per-session pointer. */
-void speaker_write_pcm(const void *owner, const int16_t *pcm, int nsamp, int src_rate);
+/* Returns -1 when the AO could not be opened (audio.spk_enabled = 0, HAL error). */
+int  speaker_write_pcm(const void *owner, const int16_t *pcm, int nsamp, int src_rate);
 
 /* Release the speaker if this owner holds it (call at backchannel teardown). */
 void speaker_release(const void *owner);
