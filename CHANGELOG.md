@@ -24,9 +24,9 @@ semantic versioning.
   shows the effective value. Host test `make test-wt-talk` (DTLS-SRTP from
   openssl s_client, PCMU into a file-backed sim speaker). Tested on a T31
   (OpenIMP) over a local tracker with a scripted client and with Chrome
-  (speaker muted), still with the writes on the session thread: talk-back
-  plays, the speaker is given back; opening the AO takes ~240 ms and closing
-  it ~175 ms, once per talk burst. The writer thread is host-tested only. Not
+  (speaker muted): talk-back plays, the speaker is given back; opening the AO
+  takes ~240 ms and closing it ~175 ms, once per talk burst, now on the
+  writer thread (3-11 of ~365 packets dropped per 15 s burst). Not
   yet tested over the public trackers or with vendor libimp. About +4.5 KB
   code (+1.6 KB xz) on T31 in a WebTorrent + backchannel build.
 

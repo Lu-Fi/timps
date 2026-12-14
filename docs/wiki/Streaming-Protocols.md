@@ -399,8 +399,7 @@ hole-punch checks to the viewer's candidates.
   and on a T31 camera (OpenIMP) over a local tracker with a scripted client
   and with Chrome (speaker muted, digital silence). Opening the speaker at
   the start of a talk burst takes ~240 ms and closing it ~175 ms; a writer
-  thread does that, so the video does not wait (host-tested; the camera test
-  above was with the earlier version that wrote on the media thread).
+  thread does that, so the video does not wait for it.
 - At most `webtorrent.max_sessions` remote viewers (default `2`, max `4`), out
   of the 4 WebRTC slots shared with LAN WHEP viewers; a further viewer is not
   answered, nobody is evicted.

@@ -1628,11 +1628,11 @@ gap of more than 40 ms, and the writer drops audio that waited more than
 100 ms (the start of a burst while the AO opens, an AO clock slower than
 ours). The log line `<sid>: remote viewer stopped talking (N packets, M
 dropped, longest speaker write X ms)` shows the result per talk burst.
-Measured on a T31 (OpenIMP), still with the writes on the media thread: AO
-open ~240 ms (the longest speaker write), close ~175 ms, once per talk burst.
-The writer thread is host-tested (`make test-wt-talk` with a 300 ms simulated
-open and close: longest gap in the camera's RTP 66 ms, 360 ms before), not yet
-on a camera. With the speaker off or the AO failing, talk-back pauses 3 s
+Measured on a T31 (OpenIMP): AO open ~240 ms (the longest speaker write),
+close ~175 ms, once per talk burst; with the writer thread 3-11 of ~365
+packets per 15 s burst are dropped at the AO open. `make test-wt-talk` checks
+the media gap with a 300 ms simulated open and close (longest gap in the
+camera's RTP 66 ms, 360 ms with the writes on the media thread). With the speaker off or the AO failing, talk-back pauses 3 s
 and the election is given back. With Opus answered there is no talk-back (no
 Opus decoder). LAN WHEP answers stay `sendonly`.
 For comparison, raptor `rwd` c807eae (`rwd_sdp.c:381-395`) answers G.711 only when the relayed m-line lists PT 0/8; a raptor build without Opus keeps its wire codec with a warning, a build with Opus answers Opus.
