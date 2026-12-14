@@ -10,7 +10,7 @@ $TIMPS_SIM_AO, which is compared with the decoded mu-law. No sound anywhere.
 
 usage: scripts/test_wt_talk.py <timpsd-sim built with WebRTC + WebTorrent + backchannel>
 Needs openssl (s_client with -use_srtp/-keymatexport), ffmpeg and python3-cryptography."""
-import hashlib, hmac, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile
+import hashlib, hmac, os, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile
 import threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -75,24 +75,27 @@ class Relay:
         self.sock.settimeout(0.05)
         self.client = None
         self.stun = []
+        self.media = []                   # arrival times of the camera's RTP
         self.on = True
         threading.Thread(target=self.run, daemon=True).start()
 
     def run(self):
         while self.on:
             try:
-                d, a = self.inner.recvfrom(4096)
-                self.client = a
-                self.sock.sendto(d, self.cam)
-            except (socket.timeout, OSError):
-                pass
-            try:
-                d, a = self.sock.recvfrom(4096)
-                if 20 <= d[0] <= 63 and self.client:
-                    self.inner.sendto(d, self.client)
-                elif d[0] <= 3:
-                    self.stun.append(d)
-            except (socket.timeout, OSError):
+                r, _, _ = select.select([self.inner, self.sock], [], [], 0.05)
+                if self.inner in r:
+                    d, a = self.inner.recvfrom(4096)
+                    self.client = a
+                    self.sock.sendto(d, self.cam)
+                if self.sock in r:
+                    d, a = self.sock.recvfrom(4096)
+                    if 20 <= d[0] <= 63 and self.client:
+                        self.inner.sendto(d, self.client)
+                    elif d[0] <= 3:
+                        self.stun.append(d)
+                    elif 128 <= d[0] <= 191 and not 192 <= d[1] <= 223:
+                        self.media.append(time.time())
+            except (socket.timeout, OSError, ValueError):
                 pass
 
 
@@ -131,7 +134,7 @@ def main():
                 % (HTTP, cert, keyf, vid, tr.port, stun.port, cfg_key, d))
     logf = open(d + "/sim.log", "w")
     sim = subprocess.Popen([SIM, "-c", conf], stdout=logf, stderr=subprocess.STDOUT, cwd=d,
-                           env=dict(os.environ, TIMPS_SIM_AO=ao))
+                           env=dict(os.environ, TIMPS_SIM_AO=ao, TIMPS_SIM_AO_DELAY=d + "/ao_delay"))
     print("sim pid %d, dir %s" % (sim.pid, d))
     try:
         run(tr, cfg_key, d, vcert, vkey, ao)
@@ -267,6 +270,25 @@ def run(tr, cfg_key, d, vcert, vkey, ao):
           9 <= acc <= 13 and len(got) == acc * 160 and -1 not in idx and idx == sorted(set(idx)),
           (acc, idx))
     time.sleep(1.5)
+
+    # a slow speaker open/close (~200 ms on a camera) must not stall the media
+    open(d + "/ao_delay", "w").write("300")
+    n0 = len(speaker())
+    t0 = time.time()
+    for p in pkts(5000, 30):
+        vu.sendto(p, cam)
+        time.sleep(0.02)
+    time.sleep(1.6)                       # idle release, also delayed
+    t1 = time.time()
+    open(d + "/ao_delay", "w").write("0")
+    arr = [t for t in relay.media if t0 <= t <= t1]
+    gap = max((b - a for a, b in zip(arr, arr[1:])), default=9)
+    played = (len(speaker()) - n0) // 160
+    check("a 300 ms speaker open and close do not stall the media (longest gap %d ms, "
+          "%d of 30 packets played)" % (gap * 1000, played),
+          gap < 0.2 and 10 <= played <= 25 and
+          re.search(r"stopped talking \(\d+ packets, \d+ dropped, longest speaker write 3\d\d ms",
+                    sim_log()) is not None, (gap, played))
 
     r = e2e.urllib.request.Request("http://127.0.0.1:%d/webrtc/whep" % HTTP, method="POST",
                                    headers={"Content-Type": "application/sdp"},

@@ -48,6 +48,9 @@ whenever the SoC has both (state per SoC: `docs/wiki/Platform-SDK-Support.md`).
   DTLS-SRTP handshake with `openssl s_client` through a UDP relay, sends PCMU
   as the viewer's microphone and compares what reaches the sim speaker
   (`TIMPS_SIM_AO`, raw s16) with the decoded mu-law. No sound.
+  `TIMPS_SIM_AO_DELAY` names a file with a delay in ms for the sim speaker's
+  open and close (read on each call); the test uses it to check that a slow
+  AO open does not stall the media.
 - `scripts/check-config-keys.sh` after adding or renaming a key,
   `scripts/check-weak-imports.sh` after adding an OpenIMP marker.
 - Size: report the `timpsd` size before/after for every feature

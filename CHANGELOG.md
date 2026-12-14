@@ -15,18 +15,20 @@ semantic versioning.
   viewer whose audio is PCMU gets the audio answered `sendrecv`; timps
   decrypts the browser's SRTP (tag check, 64-packet replay window), decodes
   the mu-law and plays it through the backchannel speaker path, one talker at
-  a time with RTSP backchannel and `/talk`. The speaker write runs on the
-  session thread, so the AO ring is kept short (200 ms cap, resync after a
-  receive gap, drop after a blocking write). Part
+  a time with RTSP backchannel and `/talk`. A writer thread per talking
+  session does the speaker writes, so the video does not wait for the AO open
+  or close; accepted audio is capped at 200 ms ahead of the clock and audio
+  that waited more than 100 ms is dropped. Part
   of the optional WebTorrent build only; LAN WHEP is unchanged. Whoever has the
   link can then also speak through the camera. `GET /control` `webtorrent.talk`
   shows the effective value. Host test `make test-wt-talk` (DTLS-SRTP from
   openssl s_client, PCMU into a file-backed sim speaker). Tested on a T31
   (OpenIMP) over a local tracker with a scripted client and with Chrome
-  (speaker muted): talk-back plays, the speaker is given back; opening the AO
-  takes ~240 ms and closing it ~175 ms on the session thread, once per talk
-  burst. Not yet tested over the public trackers or with vendor libimp.
-  About +3.1 KB code on T31 in a WebTorrent + backchannel build.
+  (speaker muted), still with the writes on the session thread: talk-back
+  plays, the speaker is given back; opening the AO takes ~240 ms and closing
+  it ~175 ms, once per talk burst. The writer thread is host-tested only. Not
+  yet tested over the public trackers or with vendor libimp. About +4.5 KB
+  code (+1.6 KB xz) on T31 in a WebTorrent + backchannel build.
 
 ### Fixed
 

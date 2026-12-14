@@ -510,11 +510,22 @@ int hal_jpeg_reuse(unsigned *reused, unsigned *skipped)
 }
 
 #if defined(USE_BACKCHANNEL) || defined(USE_PLAY)
-/* speaker: appends the samples to $TIMPS_SIM_AO (raw s16 mono) for host tests */
+/* speaker: appends the samples to $TIMPS_SIM_AO (raw s16 mono) for host tests.
+ * $TIMPS_SIM_AO_DELAY names a file holding a delay in ms for open and close,
+ * read on each call (the vendor AO open/close takes ~200 ms). */
 static FILE *g_sim_ao;
+static void sim_ao_delay(void)
+{
+    const char *p = getenv("TIMPS_SIM_AO_DELAY");
+    FILE *f = p && *p ? fopen(p, "r") : NULL;
+    int ms = 0;
+    if (f) { if (fscanf(f, "%d", &ms) != 1) ms = 0; fclose(f); }
+    if (ms > 0 && ms < 5000) usleep((useconds_t)ms * 1000);
+}
 int hal_ao_open(int want_rate)
 {
     const char *p = getenv("TIMPS_SIM_AO");
+    sim_ao_delay();
     if (!g_sim_ao && p && *p) g_sim_ao = fopen(p, "ab");
     return want_rate;
 }
@@ -523,7 +534,7 @@ int hal_ao_write(const int16_t *pcm, int nsamp)
     if (g_sim_ao && nsamp > 0) { fwrite(pcm, sizeof *pcm, (size_t)nsamp, g_sim_ao); fflush(g_sim_ao); }
     return 0;
 }
-void hal_ao_close(int drain) { (void)drain; if (g_sim_ao) { fclose(g_sim_ao); g_sim_ao = NULL; } }
+void hal_ao_close(int drain) { (void)drain; sim_ao_delay(); if (g_sim_ao) { fclose(g_sim_ao); g_sim_ao = NULL; } }
 void hal_ao_set_vol(int vol) { (void)vol; }
 void hal_ao_set_gain(int gain) { (void)gain; }
 #endif

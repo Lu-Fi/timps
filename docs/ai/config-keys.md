@@ -1617,17 +1617,22 @@ and the offer's audio is `sendrecv` (share.js offers it so), the answer says
 `a=sendrecv`, the viewer page shows its Talk button and the browser sends PCMU
 RTP on the same DTLS-SRTP session. timps checks the SRTP tag and a 64-packet
 replay window, decodes the mu-law and feeds the backchannel speaker path
-(`bc_feed_pcm`). The speaker write runs on the session's media thread and
-blocks once the AO ring (6 x 40 ms) is full, so the receive side keeps the
-ring short: audio is accepted at most 200 ms ahead of the wall clock, the
-schedule restarts after a receive gap of more than 40 ms, and a write that
-blocked more than 15 ms drops the next 100 ms of audio. The log line
-`<sid>: remote viewer stopped talking (N packets, M dropped, longest speaker
-write X ms)` shows the result per talk burst; the first write of a burst also
-opens the AO, and a play-queue clip that is draining holds the speaker lock
-(up to ~0.7 s on vendor libimp) - both run on the session thread. Measured on
-a T31 (OpenIMP): AO open ~240 ms (the longest speaker write), close ~175 ms,
-once per talk burst; no further blocking while talking. With the speaker off or the AO failing, talk-back pauses 3 s
+(`bc_feed_pcm`). The media thread only queues the PCMU payload (up to
+512 ms); a writer thread per talking session, started on the first talk
+packet, does the speaker writes. Those block on the AO open at the start of a
+burst, on the close at its end, once the AO ring (6 x 40 ms) is full, and
+while a play-queue clip that is draining holds the speaker lock (up to ~0.7 s
+on vendor libimp); the video does not wait for any of them. Audio is accepted
+at most 200 ms ahead of the wall clock, the schedule restarts after a receive
+gap of more than 40 ms, and the writer drops audio that waited more than
+100 ms (the start of a burst while the AO opens, an AO clock slower than
+ours). The log line `<sid>: remote viewer stopped talking (N packets, M
+dropped, longest speaker write X ms)` shows the result per talk burst.
+Measured on a T31 (OpenIMP), still with the writes on the media thread: AO
+open ~240 ms (the longest speaker write), close ~175 ms, once per talk burst.
+The writer thread is host-tested (`make test-wt-talk` with a 300 ms simulated
+open and close: longest gap in the camera's RTP 66 ms, 360 ms before), not yet
+on a camera. With the speaker off or the AO failing, talk-back pauses 3 s
 and the election is given back. With Opus answered there is no talk-back (no
 Opus decoder). LAN WHEP answers stay `sendonly`.
 For comparison, raptor `rwd` c807eae (`rwd_sdp.c:381-395`) answers G.711 only when the relayed m-line lists PT 0/8; a raptor build without Opus keeps its wire codec with a warning, a build with Opus answers Opus.
