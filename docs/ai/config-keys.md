@@ -1522,7 +1522,7 @@ published a fingerprint in an SDP answer.
 WebRTC reuses `http.tls_cert`/`http.tls_key` for the DTLS identity, so a camera
 with no usable cert has `/webrtc/whep` disabled outright. Media is H.264 over
 SRTP plus G.711 from `audio.codec2` (since v1.14.0: or Opus when `audio.codec =
-opus` in a `USE_STREAM_OPUS` build) — no H.265, no NACK/FEC/congestion control,
+opus` in a `USE_STREAM_OPUS` build) — no H.265, no FEC/congestion control (lost video is resent on NACK),
 no IPv6. WHEP itself has no NAT traversal: LAN/VPN only. Remote viewing goes
 through §18a.
 

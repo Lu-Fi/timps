@@ -1652,6 +1652,20 @@ The remaining audio share is Chrome's NetEq buffer (~120-150 ms) for the
 both halves leave back-to-back and NetEq treats that as a burst. So: for the
 lowest latency, leave audio off or play it on a wired/built-in output.
 
+**Video freezes for a second or more, now and then.** A lost packet is resent
+on NACK; at session end the log has one line per session:
+`<id>: resent N packets on NACK (G no longer held, B over budget, ring K KB);
+longest video send T ms (IDR|P, bytes), S over 30 ms`. `no longer held` = the
+packet was older than the ring (about 3 s); `over budget` = skipped because
+the session was more than 100 ms behind its pace. If losses are low and the
+freezes come at a fixed period, measure the camera's Wi-Fi link: ping it every
+0.2 s from a wired host (`ping -D -i 0.2`). Delays of 0.5-1.5 s at a fixed
+interval are a link stall (the camera receives nothing, then a burst); no
+sender setting fixes that. Seen with an ath10k access point: every 20 s it
+skipped beacons (AP kernel log `SWBA overrun on vdev 0, skipped old beacon`)
+and the camera got nothing for 0.2-1.6 s; the phase stayed the same across a
+camera reboot.
+
 ### 4.3a Remote viewing via WebTorrent trackers
 
 `src/webtorrent/`, build flag `USE_WEBTORRENT` (thingino Kconfig

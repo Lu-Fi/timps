@@ -963,7 +963,12 @@ Known limits to state plainly:
 - **WHEP is LAN or VPN only** — one host candidate, no STUN/TURN, no NAT
   traversal, no IPv6, no trickle ICE. From outside the LAN see §8a.
 - No AAC, no H.265 over WebRTC, and no transcoding. Opus only as above.
-- No NACK/retransmission, no FEC, no congestion control (only PLI/FIR).
+- Generic NACK (when offered, as browsers do): about 3 s of sent video is kept
+  per session (256 KB-1 MB, from the stream bitrate) and lost packets are
+  resent. Video is paced at 2.5x the stream bitrate (at least 1 Mbit/s); a
+  resend that would put the session more than 100 ms behind is skipped. No
+  RTX stream, no FEC, no congestion control; PLI/FIR ask for a keyframe.
+  Viewers share one encoder, so a slow viewer cannot lower the bitrate.
 - **Firefox will not play it at the default `videoN.profile = 2` (High).**
   Firefox offers Baseline only and re-checks the answer's `profile-level-id`,
   so it refuses the answer outright at `setRemoteDescription()` ("Answer had no

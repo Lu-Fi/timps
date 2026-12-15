@@ -30,6 +30,21 @@ semantic versioning.
   yet tested over the public trackers or with vendor libimp. About +4.5 KB
   code (+1.6 KB xz) on T31 in a WebTorrent + backchannel build.
 
+- WebRTC (WHEP and WebTorrent share): lost video packets are resent on a
+  generic NACK when the offer has `a=rtcp-fb:<pt> nack` (browsers do). Each
+  session keeps about 3 s of sent SRTP video in a ring of 256 KB-1 MB, sized
+  from the stream bitrate; the same packet is not resent within 40 ms. Video
+  is paced at 2.5x the stream bitrate (at least 1 Mbit/s, a frame spread over
+  at most 200 ms); resends are skipped while a session is more than 100 ms
+  behind. Before, one lost packet froze the picture until a PLI keyframe
+  (about 3.5 s on a phone). The session-end log line counts resends and the
+  longest video send. Tested on a T31 over a share link with a phone: lost
+  packets 633 -> 0, NACKs per minute halved; the freezes that remained came
+  from the access point (ath10k skipping beacons every 20 s, "SWBA
+  overrun"), not from timps. LAN WHEP uses
+  the same code but was tested only by the host tests. About +2.9 KB code
+  (text) on T31; RAM 256 KB-1 MB per session with NACK.
+
 ### Fixed
 
 - Day/night: with `daynight.enabled = 1` and `image.running_mode = 0`, timps

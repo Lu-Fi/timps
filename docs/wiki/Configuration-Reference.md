@@ -317,7 +317,7 @@ File-only, and the whole section only exists on `USE_WEBRTC` builds (which
 imply `USE_TLS` + `USE_CONTROL`). `GET /control` reports the resolved state as
 `caps.webrtc`. The top-level `README.md` § "WebRTC / WHEP" carries the media
 contract and its deliberate limitations (LAN/VPN only, H.264 + G.711 only, no
-NACK/FEC/congestion control, 4 concurrent sessions).
+FEC/congestion control, 4 concurrent sessions).
 
 | Key | Type | Default | Range | Live? | Description |
 | --- | --- | --- | --- | --- | --- |
