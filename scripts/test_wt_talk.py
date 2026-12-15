@@ -43,6 +43,16 @@ def protect(mk, ms, pkt, roc=0):
     return out + hmac.new(auth, out + struct.pack(">I", roc), hashlib.sha1).digest()[:10]
 
 
+RESENT = [None]                           # resends the budget test saw
+
+def protect_rtcp(mk, ms, pkt, index):
+    key, auth, salt = kdf(mk, ms, 3, 16), kdf(mk, ms, 4, 20), kdf(mk, ms, 5, 14)
+    ssrc = struct.unpack(">I", pkt[4:8])[0]
+    v = int.from_bytes(salt + b"\0\0", "big") ^ (ssrc << 64) ^ (index << 16)
+    out = pkt[:8] + aes_ctr(key, v.to_bytes(16, "big"), pkt[8:]) + struct.pack(">I", 0x80000000 | index)
+    return out + hmac.new(auth, out, hashlib.sha1).digest()[:10]
+
+
 # ---------------- G.711 mu-law ----------------
 def ulaw_dec(b):
     b = ~b & 0xFF
@@ -76,6 +86,7 @@ class Relay:
         self.client = None
         self.stun = []
         self.media = []                   # arrival times of the camera's RTP
+        self.raw = []                     # (time, packet) of the camera's RTP
         self.on = True
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -95,6 +106,7 @@ class Relay:
                         self.stun.append(d)
                     elif 128 <= d[0] <= 191 and not 192 <= d[1] <= 223:
                         self.media.append(time.time())
+                        self.raw.append((time.time(), d))
             except (socket.timeout, OSError, ValueError):
                 pass
 
@@ -123,7 +135,7 @@ def main():
         f.write("rtsp.enabled = 0\nhttp.enabled = 1\nhttp.port = %d\nhttp.https = 0\n"
                 "http.tls_cert = %s\nhttp.tls_key = %s\nwebrtc.enabled = 2\n"
                 "video0.enabled = 1\nvideo0.codec = h264\nvideo0.width = 640\nvideo0.height = 360\n"
-                "video0.fps = 15\nvideo1.enabled = 0\njpeg.enabled = 0\nsim.video0 = %s\n"
+                "video0.fps = 15\nvideo0.bitrate = 100\nvideo1.enabled = 0\njpeg.enabled = 0\nsim.video0 = %s\n"
                 "webtorrent.enabled = 1\nwebtorrent.tracker = wss://localhost:%d\n"
                 "webtorrent.tls_verify = 0\nwebtorrent.stun_server = 127.0.0.1\n"
                 "webtorrent.stun_port = %d\nwebtorrent.share_key = %s\nwebtorrent.max_sessions = 3\n"
@@ -149,6 +161,11 @@ def main():
     log = open(d + "/sim.log").read()
     check("log: talking and the speaker-write time", "remote viewer talking" in log and
           "longest speaker write" in log)
+    m = re.search(r"resent (\d+) packets on NACK \((\d+) no longer held, (\d+) over budget, ring 256 KB\); "
+                  r"longest video send \d+ ms", log)
+    check("log: NACK summary", m is not None and RESENT[0] is not None and
+          (int(m.group(1)), int(m.group(2)), int(m.group(3))) == (6 + RESENT[0], 1, 85 - RESENT[0]),
+          m.group(0) if m else None)
     check("daemon exited cleanly", sim.returncode == 0, sim.returncode)
     if FAIL:
         print("log kept in", d)
@@ -158,8 +175,10 @@ def main():
     sys.exit(1 if FAIL else 0)
 
 
-def offer(v, key, ih, cands):
+def offer(v, key, ih, cands, nack=True):
     sdp = e2e.offer_sdp("VWuf", "viewerpasswordviewerpass", cands)
+    if nack:
+        sdp = sdp.replace("a=rtcp-fb:102 nack pli\r\n", "a=rtcp-fb:102 nack pli\r\na=rtcp-fb:102 nack\r\n")
     oid = new_oid()
     v.announce(ih, signed(key, oid, sdp, 0), oid)
     m = v.answer(oid, 8)
@@ -184,6 +203,9 @@ def run(tr, cfg_key, d, vcert, vkey, ao):
     check("answer: audio PCMU PT 0 sendrecv, video stays sendonly",
           re.search(r"m=audio [1-9]\d* UDP/TLS/RTP/SAVPF 0\r\n", amsec) is not None and
           "a=sendrecv" in amsec and "a=sendonly" in rest[:rest.find("m=audio")], rest)
+    check("answer: generic NACK answered because it was offered",
+          re.search(r"a=rtcp-fb:\d+ nack\r\n", rest) is not None, rest)
+    vssrc = int(re.search(r"a=ssrc:(\d+) cname", rest).group(1))
     camport = int(re.search(r"m=video (\d+)", rest).group(1))
     cufrag = re.search(r"a=ice-ufrag:(\S+)", rest).group(1)
     cpwd = re.search(r"a=ice-pwd:(\S+)", rest).group(1)
@@ -216,6 +238,54 @@ def run(tr, cfg_key, d, vcert, vkey, ao):
         return
     ck, cs = km[:16], km[32:46]          # we are the DTLS client: client key + salt
     ssrc = 0x7A1C0001
+
+    # generic NACK: the camera resends the protected packets unchanged
+    wait(lambda: len([1 for _, p in relay.raw if struct.unpack(">I", p[8:12])[0] == vssrc]) > 130, 8)
+    vid = [p for _, p in relay.raw if struct.unpack(">I", p[8:12])[0] == vssrc]
+    pick = vid[-20]
+    seq = struct.unpack(">H", pick[2:4])[0]
+    nxt = {struct.unpack(">H", p[2:4])[0]: p for p in vid}
+    n0 = len(relay.raw)
+    old = (seq - 4000) & 0xFFFF
+    for i, (pid, blp) in enumerate(((seq, 0b11), (old, 0))):
+        vu.sendto(protect_rtcp(ck, cs, struct.pack(">BBHIIHH", 0x81, 205, 3, ssrc, vssrc, pid, blp), i), cam)
+    time.sleep(0.4)
+    again = [p for _, p in relay.raw[n0:]]
+    want3 = [nxt.get((seq + k) & 0xFFFF) for k in range(3)]
+    check("NACK for 3 recent video packets: each resent byte for byte, an old one not",
+          None not in want3 and all(again.count(p) == 1 for p in want3) and
+          not any(struct.unpack(">H", p[2:4])[0] == old for p in again), (seq, len(again)))
+    n0 = len(relay.raw)
+    seq2 = struct.unpack(">H", vid[-30][2:4])[0]
+    for i in (2, 3):                      # the same NACK twice in a row
+        vu.sendto(protect_rtcp(ck, cs, struct.pack(">BBHIIHH", 0x81, 205, 3, ssrc, vssrc, seq2, 0b11), i), cam)
+    time.sleep(0.2)
+    again = [p for _, p in relay.raw[n0:]]
+    want3 = [nxt.get((seq2 + k) & 0xFFFF) for k in range(3)]
+    check("the same NACK twice within 40 ms: each packet resent once",
+          None not in want3 and all(again.count(p) == 1 for p in want3), [again.count(p) for p in want3])
+    s0 = struct.unpack(">H", vid[-120][2:4])[0]
+    fci = b"".join(struct.pack(">HH", (s0 + 17 * k) & 0xFFFF, 0xFFFF) for k in range(5))
+    n0 = len(relay.raw)
+    vu.sendto(protect_rtcp(ck, cs, struct.pack(">BBHII", 0x81, 205, 2 + 5, ssrc, vssrc) + fci, 4), cam)
+    time.sleep(0.4)
+    seqs = [struct.unpack(">H", p[2:4])[0] for _, p in relay.raw[n0:]]
+    asked = {(s0 + k) & 0xFFFF for k in range(85)}
+    got = [q for q in seqs if q in asked]
+    RESENT[0] = len(got)
+    # bitrate 100 -> the 1 Mbit/s pacing floor: 100 ms of deficit is 12.5 KB
+    check("85 packets asked in one NACK: only the budget resent, no duplicates",
+          0 < len(got) < 85 and len(set(got)) == len(got) and
+          sum(len(nxt[q]) for q in got if q in nxt) <= 12500 + 625 + 1300, (len(got), len(seqs)))
+    frames = {}
+    for t, p in relay.raw:
+        if struct.unpack(">I", p[8:12])[0] == vssrc:
+            frames.setdefault(p[4:8], []).append((t, len(p)))
+    big = max(frames.values(), key=lambda f: sum(n for _, n in f))
+    need = (sum(n for _, n in big) - big[-1][1]) / 125000.0 - 0.005
+    check("pacing: the biggest frame is spread at the 1 Mbit/s floor, not sent in one burst",
+          len(big) > 3 and big[-1][0] - big[0][0] >= 0.5 * need,
+          (len(big), sum(n for _, n in big), round(big[-1][0] - big[0][0], 3)))
     pay = ulaw_tone(160 * 40)
 
     def pkts(seq0, n, data=pay):
@@ -314,10 +384,12 @@ def run(tr, cfg_key, d, vcert, vkey, ao):
     sc.kill()
 
     v2 = Viewer(tr.port)
-    rest = offer(v2, key, ih, [("127.0.0.1", 50000)])
+    rest = offer(v2, key, ih, [("127.0.0.1", 50000)], nack=False)
     check("webtorrent.talk = 0: a new offer gets audio sendonly",
           rest is not None and "a=sendrecv" not in rest and control().get("webtorrent", {}).get("talk") == 0,
           rest)
+    check("no generic NACK answered when the offer has none",
+          rest is not None and re.search(r"a=rtcp-fb:\d+ nack\r\n", rest) is None, rest)
 
 if __name__ == "__main__":
     main()

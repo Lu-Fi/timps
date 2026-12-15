@@ -118,6 +118,33 @@ typedef struct {
 } wrtc_talk;
 #endif
 
+/* Generic NACK (RFC 4585 6.2.1): protected video packets are kept and resent
+ * unchanged when the viewer asks. Without it one lost packet froze the
+ * picture until the viewer gave up and sent a PLI (~3.5 s on a phone). The
+ * ring holds about WRTC_RTX_KEEP_S of video at the stream bitrate. */
+#define WRTC_RTX_KEEP_S 3
+#define WRTC_RTX_MIN   (256 * 1024)   /* ring sizes are powers of two */
+#define WRTC_RTX_MAXB  (1024 * 1024)
+#define WRTC_RTX_IDX   2048           /* by seq & (IDX - 1); power of two */
+#define WRTC_RTX_AGAIN_MS 40          /* the same packet not resent sooner */
+/* Pacing: video leaves at 2.5x the stream bitrate instead of in one burst
+ * per frame - a burst is what the Wi-Fi path drops. A frame is never spread
+ * over more than WRTC_PACE_SPREAD_US, so a huge IDR cannot back up the
+ * queue. Resends share the bucket and are skipped while it is more than
+ * WRTC_RTX_DEFICIT_US behind. */
+#define WRTC_PACE_MIN_BPS   125000    /* bytes/s */
+#define WRTC_PACE_SPREAD_US 200000
+#define WRTC_PACE_BURST_US  5000
+#define WRTC_RTX_DEFICIT_US 100000
+
+typedef struct { uint32_t pos; uint16_t seq, len, sent_ms, sent; } wrtc_rtx_e;
+typedef struct {
+    uint32_t   wpos;                  /* bytes written, wraps with the ring */
+    uint32_t   size;
+    wrtc_rtx_e e[WRTC_RTX_IDX];
+    uint8_t    ring[];
+} wrtc_rtx;
+
 typedef struct {
     volatile int       used;
     volatile int       run;
@@ -148,6 +175,14 @@ typedef struct {
     int                cid;               /* clients.h entry while streaming */
     char               ua[CLIENTS_AGENT_MAX];   /* the WHEP POST's User-Agent */
     int64_t            last_idr_us;
+    int                nack;              /* the offer has a=rtcp-fb:<pt> nack */
+    wrtc_rtx          *rtx;
+    unsigned           rtx_sent, rtx_gone, rtx_over;
+    int64_t            pace_t;            /* when the bucket's next byte may go */
+    int                pace_bps;          /* bytes/s for the frame being sent */
+    int64_t            send_max_us;       /* longest rtp_send_h264, and its frame */
+    int                send_max_len, send_max_key;
+    unsigned           send_slow;         /* frames that took over 30 ms */
 #ifdef USE_STREAM_OPUS
     int                acodec;            /* MS_AC_PCMU/PCMA/OPUS */
 #endif
@@ -385,6 +420,21 @@ static int pick_h264_pt(const sdp_msec *ms, const vparam *vp, char *pt_out,
     return best;
 }
 
+/* a=rtcp-fb:<pt> nack on its own (not "nack pli"), on any line of the section */
+static int offer_has_nack(const sdp_msec *ms, const char *pt)
+{
+    char want[32];
+    snprintf(want, sizeof want, "a=rtcp-fb:%s nack", pt);
+    for (const char *p = ms->beg; p && (!ms->end || p < ms->end); ) {
+        const char *r = sdp_line_n(p, ms->end, want);
+        if (!r) return 0;
+        if (*r == '\r' || *r == '\n' || !*r) return 1;
+        p = strchr(r, '\n');
+        if (p) p++;
+    }
+    return 0;
+}
+
 /* Same idea for audio, with one codec instead of a profile ladder: find the
  * payload type the offer maps to the G.711 flavour this daemon actually
  * encodes. Returns -1 when the offer carries none - the answer then rejects
@@ -514,6 +564,7 @@ static void sess_release(wrtc_session *s)
     if (s->subbed)   { hub_unsubscribe(s->chn, &s->q); s->subbed = 0; }
     if (s->subbed_a) { hub_unsubscribe(s->asrc, &s->q); s->subbed_a = 0; }
     if (s->qinit)  { fanqueue_free(&s->q); s->qinit = 0; }
+    free(s->rtx); s->rtx = NULL;
     if (s->dtls) { ms_dtls_free(s->dtls); s->dtls = NULL; }
     if (s->fd >= 0) { close(s->fd); s->fd = -1; }
     s->have_peer = 0;
@@ -524,6 +575,98 @@ static void sess_release(wrtc_session *s)
     srtp_wipe(s->expect_user, sizeof s->expect_user);
     __sync_synchronize();
     s->used = 0;
+}
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | p[3];
+}
+
+static void rtx_keep(wrtc_rtx *x, uint16_t seq, const uint8_t *p, int n)
+{
+    uint32_t off = x->wpos % x->size;
+    if (off + (uint32_t)n > x->size) x->wpos += x->size - off;
+    memcpy(x->ring + x->wpos % x->size, p, (size_t)n);
+    wrtc_rtx_e *e = &x->e[seq & (WRTC_RTX_IDX - 1)];
+    e->pos = x->wpos;
+    e->seq = seq;
+    e->len = (uint16_t)n;
+    e->sent = 0;
+    x->wpos += (uint32_t)n;
+}
+
+static int stream_kbps(const wrtc_session *s)
+{
+    if (s->chn < 0 || s->chn >= MS_MAX_VSTREAM) return 0;
+    return g_cfg.video[s->chn].bitrate_kbps;
+}
+
+static int pace_rate(const wrtc_session *s, size_t frame)
+{
+    int64_t r = (int64_t)stream_kbps(s) * 125 * 5 / 2;
+    int64_t f = (int64_t)frame * 1000000 / WRTC_PACE_SPREAD_US;
+    if (r < WRTC_PACE_MIN_BPS) r = WRTC_PACE_MIN_BPS;
+    if (r < f) r = f;
+    return r > 0x7FFFFFFF ? 0x7FFFFFFF : (int)r;
+}
+
+static void pace_take(wrtc_session *s, int n, int64_t now)
+{
+    if (s->pace_t < now - WRTC_PACE_BURST_US) s->pace_t = now - WRTC_PACE_BURST_US;
+    s->pace_t += (int64_t)n * 1000000 / s->pace_bps;
+}
+
+/* Sleeps until the packet's slot. A late wakeup is made up by the following
+ * packets going out without a sleep. */
+static void pace_wait(wrtc_session *s, int n)
+{
+    int64_t now = ms_now_us();
+    if (s->pace_t < now - WRTC_PACE_BURST_US) s->pace_t = now - WRTC_PACE_BURST_US;
+    int64_t w = s->pace_t - now;
+    if (w > 1000) {
+        if (w > 999999) w = 999999;
+        struct timespec ts = { 0, (long)(w * 1000) };
+        nanosleep(&ts, NULL);
+    }
+    pace_take(s, n, now);
+}
+
+/* The bytes are still there unless newer packets ran a full ring past them.
+ * Returns 0 when the packet is gone (only a keyframe helps then). */
+static int rtx_resend(wrtc_session *s, uint16_t seq, int64_t now)
+{
+    wrtc_rtx *x = s->rtx;
+    wrtc_rtx_e *e = &x->e[seq & (WRTC_RTX_IDX - 1)];
+    if (!e->len || e->seq != seq || x->wpos - e->pos > x->size) {
+        s->rtx_gone++;
+        return 0;
+    }
+    uint16_t ms = (uint16_t)(now / 1000);
+    if (e->sent && (uint16_t)(ms - e->sent_ms) < WRTC_RTX_AGAIN_MS) return 1;
+    if (s->pace_t - now > WRTC_RTX_DEFICIT_US) { s->rtx_over++; return 1; }
+    e->sent = 1;
+    e->sent_ms = ms;
+    pace_take(s, e->len, now);
+    if (sendto(s->fd, x->ring + e->pos % x->size, e->len, 0,
+               (struct sockaddr *)&s->peer, sizeof s->peer) > 0) {
+        s->rtx_sent++;
+        clients_bytes(s->cid, e->len);
+    }
+    return 1;
+}
+
+/* Rate-limited like rtsp.c's overflow-heal path: the IDR request hits the
+ * shared encoder, so one unhappy browser must not spike the bitrate for every
+ * subscriber. */
+static void sess_want_idr(wrtc_session *s, const char *why)
+{
+    int64_t now = ms_now_us();
+    if (now - s->last_idr_us > 1000000) {
+        s->last_idr_us = now;
+        LOGD(MOD, "%s: %s - requesting IDR", s->id, why);
+        hub_request_idr_recovery(s->chn);
+    }
 }
 
 /* rtp_out_fn. The hdr/pay split that lets rtsp.c hand the kernel a
@@ -544,6 +687,10 @@ static int wrtc_rtp_out(void *ctx, const uint8_t *hdr, int hlen,
     int n = rtcp ? srtp_protect_rtcp(&s->srtp, buf, hlen + plen, (int)sizeof buf)
                  : srtp_protect_rtp (&s->srtp, buf, hlen + plen, (int)sizeof buf);
     if (n < 0) return -1;
+    int video = !rtcp && hlen >= 12 && rd32(hdr + 8) == s->ssrc;
+    int kept = video && s->rtx;
+    if (kept) rtx_keep(s->rtx, (uint16_t)((hdr[2] << 8) | hdr[3]), buf, n);
+    if (video) pace_wait(s, n);
     ssize_t r;
     do {
         r = sendto(s->fd, buf, (size_t)n, 0,
@@ -552,8 +699,10 @@ static int wrtc_rtp_out(void *ctx, const uint8_t *hdr, int hlen,
     if (r > 0) clients_bytes(s->cid, (int)r);
     /* A UDP send error (ENOBUFS, a transient EHOSTUNREACH) abandons the rest
      * of this access unit but never the session - a WebRTC peer that is really
-     * gone is caught by the consent-check idle timeout instead. */
-    return r < 0 ? -1 : 0;
+     * gone is caught by the consent-check idle timeout instead. A packet kept
+     * for NACK is not abandoned: the viewer gets it on request, but a frame
+     * cut short leaves no gap to ask about. */
+    return r < 0 && !kept ? -1 : 0;
 }
 
 static void handle_rtcp(wrtc_session *s, const uint8_t *p, int len)
@@ -563,19 +712,25 @@ static void handle_rtcp(wrtc_session *s, const uint8_t *p, int len)
         int l = ((((int)p[off + 2] << 8) | p[off + 3]) + 1) * 4;
         if (l < 4 || off + l > len) break;
         int pt = p[off + 1], fmt = p[off] & 0x1F;
-        /* PSFB (RFC 4585): FMT 1 = PLI, FMT 4 = FIR (RFC 5104 4.3.1). Both
-         * mean "I need a fresh keyframe". Rate-limited like rtsp.c's
-         * overflow-heal path: the IDR request hits the shared encoder, so one
-         * unhappy browser must not spike the bitrate for every subscriber. */
-        if (pt == 206 && (fmt == 1 || fmt == 4)) {
+        /* RTPFB FMT 1: FCIs of PID + bitmask of the 16 following seqs */
+        if (pt == 205 && fmt == 1 && s->rtx && l >= 16 &&
+            rd32(p + off + 8) == s->ssrc) {
             int64_t now = ms_now_us();
-            if (now - s->last_idr_us > 1000000) {
-                s->last_idr_us = now;
-                LOGD(MOD, "%s: %s - requesting IDR", s->id,
-                     fmt == 1 ? "PLI" : "FIR");
-                hub_request_idr_recovery(s->chn);
+            int held = 1;
+            for (int f = off + 12; f + 4 <= off + l; f += 4) {
+                uint16_t pid = (uint16_t)((p[f] << 8) | p[f + 1]);
+                unsigned blp = ((unsigned)p[f + 2] << 8) | p[f + 3];
+                held &= rtx_resend(s, pid, now);
+                for (int b = 0; b < 16; b++)
+                    if (blp & (1u << b))
+                        held &= rtx_resend(s, (uint16_t)(pid + b + 1), now);
             }
+            if (!held) sess_want_idr(s, "NACK for a packet no longer held");
         }
+        /* PSFB (RFC 4585): FMT 1 = PLI, FMT 4 = FIR (RFC 5104 4.3.1). Both
+         * mean "I need a fresh keyframe". */
+        if (pt == 206 && (fmt == 1 || fmt == 4))
+            sess_want_idr(s, fmt == 1 ? "PLI" : "FIR");
         off += l;
     }
 }
@@ -773,6 +928,14 @@ static int sess_start_media(wrtc_session *s)
     rtp_track_init(&s->vtrack, s->pt, 90000, WEBRTC_MTU, "timps",
                    wrtc_rtp_out, s);
     s->vtrack.ssrc = s->ssrc;      /* the a=ssrc the answer already promised */
+    s->pace_bps = pace_rate(s, 0);
+    if (s->nack) {
+        uint32_t sz = WRTC_RTX_MIN;
+        while (sz < WRTC_RTX_MAXB &&
+               sz < (uint32_t)stream_kbps(s) * 125 * WRTC_RTX_KEEP_S) sz <<= 1;
+        if ((s->rtx = calloc(1, sizeof *s->rtx + sz))) s->rtx->size = sz;
+        else LOGW(MOD, "%s: no memory for NACK resends", s->id);
+    }
     if (s->have_audio) {
 #ifdef USE_STREAM_OPUS
         /* RFC 7587: the Opus RTP clock is 48 kHz whatever the encoder runs at */
@@ -993,9 +1156,20 @@ static void *sess_thread(void *arg)
             if (pk) {
                 if (pk->media == MS_MEDIA_VIDEO) {
                     if (!got_key && pk->keyframe) got_key = 1;
-                    if (got_key &&
-                        rtp_send_h264(&s->vtrack, pk->data, pk->len,
-                                      pk->pts_us) >= 0) {
+                    int64_t t0 = got_key ? ms_now_us() : 0;
+                    s->pace_bps = pace_rate(s, pk->len);
+                    int sr = got_key ? rtp_send_h264(&s->vtrack, pk->data, pk->len,
+                                                     pk->pts_us) : -1;
+                    if (got_key) {
+                        int64_t dt = ms_now_us() - t0;
+                        if (dt > 30000) s->send_slow++;
+                        if (dt > s->send_max_us) {
+                            s->send_max_us = dt;
+                            s->send_max_len = (int)pk->len;
+                            s->send_max_key = pk->keyframe;
+                        }
+                    }
+                    if (sr >= 0) {
                         rtp_sr_anchor(&s->vtrack,
                                       pk->enq_us > 0 ? pk->enq_us : now);
                         if (pk->enq_us > 0)
@@ -1037,6 +1211,14 @@ static void *sess_thread(void *arg)
         rtp_send_bye(&s->vtrack, bnow);
         if (s->subbed_a) rtp_send_bye(&s->atrack, bnow);
     }
+    if (s->subbed)
+        LOGI(MOD, "%s: resent %u packets on NACK (%u no longer held, %u over "
+                  "budget, ring %u KB); longest video send %lld ms (%s, %d bytes), "
+                  "%u over 30 ms",
+             s->id, s->rtx_sent, s->rtx_gone, s->rtx_over,
+             s->rtx ? s->rtx->size / 1024 : 0,
+             (long long)(s->send_max_us / 1000), s->send_max_key ? "IDR" : "P",
+             s->send_max_len, s->send_slow);
 #ifdef WRTC_TALK
     talk_stop(s);
 #endif
@@ -1369,6 +1551,7 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
         s->ua[sizeof s->ua - 1] = 0;
     }
     s->pt  = pt;
+    s->nack = offer_has_nack(vm, ptstr);
     memcpy(s->peer_fp, peer_fp, sizeof s->peer_fp);
     if (am && am->accept) { s->have_audio = 1; s->apt = apt; s->asrc = asrc; }
 #ifdef WRTC_TALK
@@ -1513,18 +1696,19 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
 #endif
             "sendonly");
         if (is_video) {
+            char nl[40] = "";
+            /* only answered when it was offered (RFC 4585 4.2) */
+            if (s->nack) snprintf(nl, sizeof nl, "a=rtcp-fb:%d nack\r\n", pt);
             sb_add(&b,
                 "a=rtpmap:%d H264/90000\r\n"
-                /* PLI and FIR only: both just ask for a keyframe, which the
-                 * encoder can give. Plain "nack" would promise retransmission
-                 * this does not implement, so it is deliberately not offered. */
+                "%s"
                 "a=rtcp-fb:%d nack pli\r\n"
                 "a=rtcp-fb:%d ccm fir\r\n"
                 "%s"
                 "a=msid:timps timps-video\r\n"
                 "a=ssrc:%u cname:timps\r\n"
                 "a=ssrc:%u msid:timps timps-video\r\n",
-                pt, pt, pt, fmtp, s->ssrc, s->ssrc);
+                pt, nl, pt, pt, fmtp, s->ssrc, s->ssrc);
         }
 #ifdef USE_STREAM_OPUS
         else if (acodec == MS_AC_OPUS) {
