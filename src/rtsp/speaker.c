@@ -131,9 +131,9 @@ void speaker_configure(int out_rate)
 }
 
 /* -------- backchannel producer ------------------------------------------- */
-void speaker_write_pcm(const void *owner, const int16_t *pcm, int nsamp, int src_rate)
+int speaker_write_pcm(const void *owner, const int16_t *pcm, int nsamp, int src_rate)
 {
-    if (nsamp <= 0) return;
+    if (nsamp <= 0) return 0;
     pthread_mutex_lock(&g_lock);
     if (g_owner != owner){
         /* backchannel is the real-time path: preempt whoever holds the speaker
@@ -142,7 +142,7 @@ void speaker_write_pcm(const void *owner, const int16_t *pcm, int nsamp, int src
 #ifdef USE_PLAY
         if (g_owner == &g_play_tok) g_stop_play = 1;
 #endif
-        if (ao_ensure() != 0){ pthread_mutex_unlock(&g_lock); return; }
+        if (ao_ensure() != 0){ pthread_mutex_unlock(&g_lock); return -1; }
         g_owner = owner; g_bc_active = 1;
         LOGI(MOD, "speaker owner acquired (backchannel, %d Hz)", g_ao_rate);
     }
@@ -151,6 +151,7 @@ void speaker_write_pcm(const void *owner, const int16_t *pcm, int nsamp, int src
     int rn = ms_resample(pcm, nsamp, src_rate, g_ao_rate, g_rs, rcap);
     if (rn > 0) hal_ao_write(g_rs, rn);
     pthread_mutex_unlock(&g_lock);
+    return 0;
 }
 
 void speaker_release(const void *owner)

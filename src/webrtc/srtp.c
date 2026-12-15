@@ -270,15 +270,22 @@ static void iv_build(uint8_t iv[16], const uint8_t salt[14],
 
 /* ---------------- SRTP ---------------- */
 
-int srtp_protect_rtp(srtp_session *s, uint8_t *p, int len, int cap)
+int srtp_rtp_hlen(const uint8_t *p, int len)
 {
-    if (!s->ready || len < 12 || cap < len + SRTP_TAG_LEN) return -1;
+    if (len < 12) return -1;
     int hlen = 12 + 4 * (p[0] & 0x0F);
     if (p[0] & 0x10) {                          /* RFC 3550 5.3.1 extension */
         if (len < hlen + 4) return -1;
         hlen += 4 + 4 * (((int)p[hlen + 2] << 8) | p[hlen + 3]);
     }
-    if (hlen > len) return -1;
+    return hlen > len ? -1 : hlen;
+}
+
+int srtp_protect_rtp(srtp_session *s, uint8_t *p, int len, int cap)
+{
+    if (!s->ready || cap < len + SRTP_TAG_LEN) return -1;
+    int hlen = srtp_rtp_hlen(p, len);
+    if (hlen < 0) return -1;
 
     uint32_t ssrc = rd32(p + 8);
     srtp_stream *st = NULL;
@@ -308,6 +315,64 @@ int srtp_protect_rtp(srtp_session *s, uint8_t *p, int len, int cap)
     hmac_sha1_2(&s->out.rtp, p, len, roc_be, 4, tag);
     memcpy(p + len, tag, SRTP_TAG_LEN);
     return len + SRTP_TAG_LEN;
+}
+
+int srtp_unprotect_rtp(srtp_session *s, uint8_t *p, int len)
+{
+    if (!s->ready || len < 12 + SRTP_TAG_LEN) return -1;
+    int n = len - SRTP_TAG_LEN;
+    int hlen = srtp_rtp_hlen(p, n);
+    if (hlen < 0) return -1;
+
+    uint32_t ssrc = rd32(p + 8);
+    srtp_in_stream *st = NULL;
+    for (int i = 0; i < SRTP_MAX_IN_STREAMS; i++) {
+        if (s->in_rtp[i].used && s->in_rtp[i].ssrc == ssrc) { st = &s->in_rtp[i]; break; }
+        if (!s->in_rtp[i].used && !st) st = &s->in_rtp[i];
+    }
+    if (!st) return -1;
+
+    uint16_t seq = (uint16_t)((p[2] << 8) | p[3]);
+    uint32_t v = 0;                             /* guessed ROC (RFC 3711 A) */
+    uint64_t idx = seq, top = 0;
+    if (st->used) {
+        v = st->roc;
+        if (st->s_l < 32768) {
+            if (seq > st->s_l + 32768) {
+                if (!v) return -1;              /* before the stream began */
+                v--;
+            }
+        } else if (seq < st->s_l - 32768) {
+            v++;
+        }
+        idx = ((uint64_t)v << 16) | seq;
+        top = ((uint64_t)st->roc << 16) | st->s_l;
+        if (idx <= top) {
+            uint64_t d = top - idx;
+            if (d >= 64 || (st->win >> d) & 1) return -1;
+        }
+    }
+
+    uint8_t roc_be[4], tag[20];
+    wr32(roc_be, v);
+    hmac_sha1_2(&s->in.rtp, p, n, roc_be, 4, tag);
+    if (!ct_eq(tag, p + n, SRTP_TAG_LEN)) return -1;
+
+    /* only an authenticated packet moves the context */
+    if (!st->used) {
+        st->used = 1; st->ssrc = ssrc; st->roc = v; st->s_l = seq; st->win = 1;
+    } else if (idx > top) {
+        uint64_t sh = idx - top;
+        st->win = sh >= 64 ? 1 : (st->win << sh) | 1;
+        st->roc = v; st->s_l = seq;
+    } else {
+        st->win |= (uint64_t)1 << (top - idx);
+    }
+
+    uint8_t iv[16];
+    iv_build(iv, s->in.rtp.salt, ssrc, v >> 16, (v << 16) | seq);
+    aes_ctr(s->in.rtp.rk, iv, p + hlen, n - hlen);
+    return n;
 }
 
 /* ---------------- SRTCP (RFC 3711 3.4) ----------------

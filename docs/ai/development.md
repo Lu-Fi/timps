@@ -43,6 +43,14 @@ whenever the SoC has both (state per SoC: `docs/wiki/Platform-SDK-Support.md`).
   the viewer page against `scripts/wt_test_tracker.py`. Signalling, STUN and
   ICE only, no DTLS/media. `scripts/wt_test_tracker.py --port 8000` alone is a
   local tracker for a LAN test with a copy of the viewer page.
+- Talk-back over the share session: `make test-wt-talk MBEDTLS_INC=...
+  MBEDTLS_LIB=...` (same mbedTLS) builds the sim with the backchannel, runs the
+  DTLS-SRTP handshake with `openssl s_client` through a UDP relay, sends PCMU
+  as the viewer's microphone and compares what reaches the sim speaker
+  (`TIMPS_SIM_AO`, raw s16) with the decoded mu-law. No sound.
+  `TIMPS_SIM_AO_DELAY` names a file with a delay in ms for the sim speaker's
+  open and close (read on each call); the test uses it to check that a slow
+  AO open does not stall the media.
 - `scripts/check-config-keys.sh` after adding or renaming a key,
   `scripts/check-weak-imports.sh` after adding an OpenIMP marker.
 - Size: report the `timpsd` size before/after for every feature

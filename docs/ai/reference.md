@@ -6,7 +6,7 @@ firmware. Everything here is verified against the `main` branch of
 <https://github.com/Lu-Fi/timps> and against `package/timps/` in a thingino
 firmware tree.
 
-Applies to timps v1.14.0 (source: `main`, 2026-12-10)
+Applies to timps v1.15.0 (source: `main`, 2026-12-15)
 
 A statement marked **since vX** is new in that release — on an older camera
 describe the previous behaviour. Changes of v1.11.0, v1.11.1 and v1.12.0 in `CHANGELOG.md` are marked
@@ -963,7 +963,12 @@ Known limits to state plainly:
 - **WHEP is LAN or VPN only** — one host candidate, no STUN/TURN, no NAT
   traversal, no IPv6, no trickle ICE. From outside the LAN see §8a.
 - No AAC, no H.265 over WebRTC, and no transcoding. Opus only as above.
-- No NACK/retransmission, no FEC, no congestion control (only PLI/FIR).
+- Generic NACK (when offered, as browsers do): about 3 s of sent video is kept
+  per session (256 KB-1 MB, from the stream bitrate) and lost packets are
+  resent. Video is paced at 2.5x the stream bitrate (at least 1 Mbit/s); a
+  resend that would put the session more than 100 ms behind is skipped. No
+  RTX stream, no FEC, no congestion control; PLI/FIR ask for a keyframe.
+  Viewers share one encoder, so a slow viewer cannot lower the bitrate.
 - **Firefox will not play it at the default `videoN.profile = 2` (High).**
   Firefox offers Baseline only and re-checks the answer's `profile-level-id`,
   so it refuses the answer outright at `setRemoteDescription()` ("Answer had no
@@ -1016,7 +1021,13 @@ State plainly:
   needed. The relayed offer is stripped to Opus; the answer uses the static
   PT 0, which the browser's full offer has because share.js prefers PCMU. PCMA
   is not in that offer, so `audio.codec = pcma` gives video only. Without PCMU:
-  Opus if built, else video only. No talk-back.
+  Opus if built, else video only.
+- Talk-back (unreleased): `webtorrent.talk = 1` (default 0, live) in a build
+  with the backchannel and `audio.backchannel = 1` at boot answers the audio
+  `sendrecv`; the viewer's Talk button then sends PCMU to the camera speaker.
+  Whoever has the link can then also speak through the camera. Host-tested
+  (`make test-wt-talk`) and tested on a T31 (OpenIMP) over a local tracker
+  with Chrome; not yet over the public trackers or with vendor libimp.
 - Differences from raptor `rwd` c807eae (wire format unchanged): both default
   trackers at once, WebSocket keepalive and re-announce, a fresh STUN query per
   viewer, repeated hole-punch checks, a persisted key, rotation that re-joins

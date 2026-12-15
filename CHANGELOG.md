@@ -6,6 +6,47 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-15
+
+### Added
+
+- WebTorrent remote viewing: talk-back from the viewer page's Talk button to
+  the camera speaker, as raptor has it. New key `webtorrent.talk` (default `0`,
+  live; `0` also stops it on running sessions). With it, a backchannel build
+  (`USE_BACKCHANNEL`), `audio.backchannel = 1` and the speaker on, a remote
+  viewer whose audio is PCMU gets the audio answered `sendrecv`; timps
+  decrypts the browser's SRTP (tag check, 64-packet replay window), decodes
+  the mu-law and plays it through the backchannel speaker path, one talker at
+  a time with RTSP backchannel and `/talk`. A writer thread per talking
+  session does the speaker writes, so the video does not wait for the AO open
+  or close; accepted audio is capped at 200 ms ahead of the clock and audio
+  that waited more than 100 ms is dropped. Part
+  of the optional WebTorrent build only; LAN WHEP is unchanged. Whoever has the
+  link can then also speak through the camera. `GET /control` `webtorrent.talk`
+  shows the effective value. Host test `make test-wt-talk` (DTLS-SRTP from
+  openssl s_client, PCMU into a file-backed sim speaker). Tested on a T31
+  (OpenIMP) over a local tracker with a scripted client and with Chrome
+  (speaker muted): talk-back plays, the speaker is given back; opening the AO
+  takes ~240 ms and closing it ~175 ms, once per talk burst, now on the
+  writer thread (3-11 of ~365 packets dropped per 15 s burst). Not
+  yet tested over the public trackers or with vendor libimp. About +4.5 KB
+  code (+1.6 KB xz) on T31 in a WebTorrent + backchannel build.
+
+- WebRTC (WHEP and WebTorrent share): lost video packets are resent on a
+  generic NACK when the offer has `a=rtcp-fb:<pt> nack` (browsers do). Each
+  session keeps about 3 s of sent SRTP video in a ring of 256 KB-1 MB, sized
+  from the stream bitrate; the same packet is not resent within 40 ms. Video
+  is paced at 2.5x the stream bitrate (at least 1 Mbit/s, a frame spread over
+  at most 200 ms); resends are skipped while a session is more than 100 ms
+  behind. Before, one lost packet froze the picture until a PLI keyframe
+  (about 3.5 s on a phone). The session-end log line counts resends and the
+  longest video send. Tested on a T31 over a share link with a phone: lost
+  packets 633 -> 0, NACKs per minute halved; the freezes that remained came
+  from the access point (ath10k skipping beacons every 20 s, "SWBA
+  overrun"), not from timps. LAN WHEP uses
+  the same code but was tested only by the host tests. About +2.9 KB code
+  (text) on T31; RAM 256 KB-1 MB per session with NACK.
+
 ### Fixed
 
 - Day/night: with `daynight.enabled = 1` and `image.running_mode = 0`, timps
@@ -7585,7 +7626,8 @@ camera before fleet rollout.
   TrueType OSD, motion detection, RTSP-Digest / HTTP-Basic auth. Ingenic
   headers via the `ingenic-headers` submodule.
 
-[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/Lu-Fi/timps/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/Lu-Fi/timps/compare/v1.13.5...v1.14.0
 [1.13.5]: https://github.com/Lu-Fi/timps/compare/v1.13.4...v1.13.5
 [1.13.4]: https://github.com/Lu-Fi/timps/compare/v1.13.3...v1.13.4

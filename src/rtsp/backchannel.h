@@ -60,8 +60,10 @@ void bc_feed_rtp(const void *owner, const uint8_t *rtp, int len);
  * whatever the browser's AudioContext ended up at can be passed straight in.
  *
  * Returns 1 if the samples were accepted (this producer holds the election),
- * 0 if another talker owns the speaker. A caller that keeps getting 0 should
- * close its session rather than keep decoding into a void.
+ * 0 if another talker owns the speaker, -1 if this producer holds the
+ * election but the speaker could not be opened (speaker_write_pcm). A caller
+ * that keeps getting 0 should close its session rather than keep decoding
+ * into a void.
  *
  * `pcm` is read, never retained: it may be a stack buffer. */
 int  bc_feed_pcm(const void *owner, const int16_t *pcm, int nsamp, int rate);

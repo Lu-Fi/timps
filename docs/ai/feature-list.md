@@ -15,7 +15,7 @@ not do.
   HTTP-Control-API, Streaming-Protocols, Day-Night, Audio, Motion-Detection,
   Recording-Timelapse, Rate-Control-\*, Building, Logging, Testing-QA,
   Platform-SDK-Support)
-* Applies to timps v1.14.0 (2026-12-10);
+* Applies to timps v1.15.0 (2026-12-15);
   stripped `timpsd` about 410 KB (410 108 bytes: mipsel, T31 with
   vendor libimp, WebRTC, TLS and rotation on; state of `main` 2026-10-06).
   Statements marked **since vX** are new in that release – on a
@@ -74,7 +74,8 @@ not do.
   a different one per session).
   At most 4 concurrent sessions. Deliberate limits: LAN/VPN only (a
   single host candidate, no STUN/TURN, no IPv6), no Opus/AAC/H.265,
-  no NACK/FEC, no congestion control.
+  no FEC, no congestion control. Lost video packets are resent on NACK
+  (about 3 s kept per session) and video is paced at 2.5x the bitrate.
   *Availability:* all SoCs, vendor libimp and OpenIMP; build option `USE_WEBRTC`
   (Kconfig default y, needs TLS and CONTROL).
 * **Remote viewing via WebTorrent share links (optional, `USE_WEBTORRENT`,
@@ -89,8 +90,9 @@ not do.
   `stun_server`, `stun_port`, `tls_verify`, `share_key`, `viewer_url`,
   `max_sessions` default 2); `{"webtorrent":{"action":"share"|"rotate"}}` on
   `POST /control`; error codes 601-607. Audio PCMU from `audio.codec2`. Limits:
-  no TURN (a symmetric NAT on both sides fails), IPv4 only, H.264 only, no
-  talk-back; the camera needs outbound TCP 443 and UDP; the link is the only
+  no TURN (a symmetric NAT on both sides fails), IPv4 only, H.264 only;
+  talk-back from the viewer's Talk button only with `webtorrent.talk = 1` and
+  the backchannel (unreleased; tested on a host build and a T31 over a local tracker); the camera needs outbound TCP 443 and UDP; the link is the only
   access control and the trackers/STUN server see the camera's public IP.
   Tested on a T23 (OpenIMP) with the public trackers, from a browser on the
   same network and from a phone on a mobile network.
@@ -976,7 +978,7 @@ backed by this file, the other `docs/ai/` files or the source.
   v1.14.0 a `USE_WEBTORRENT` build can be watched from outside through a
   viewer.thingino.com share link, but only if the camera's network allows
   outbound TCP 443 and UDP, without TURN (a symmetric NAT on both sides fails),
-  IPv4, H.264 and G.711 only, no NACK/FEC or congestion control, and the link
+  IPv4, H.264 and G.711 only, no FEC or congestion control, and the link
   is the only access control. raptor offers the same share links. Otherwise use
   a VPN, RTSP, or SRT in caller mode (`USE_SRT`, Kconfig default n).
 * **More than two video streams.** `MS_MAX_VSTREAM = 2`; `video2.*` is an

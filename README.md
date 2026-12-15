@@ -291,8 +291,13 @@ Deliberate limitations, all of them current as of this writing:
 - **LAN or VPN only.** One host candidate, no STUN/TURN, no NAT traversal, no
   IPv6, no trickle ICE.
 - **No Opus, no AAC, no H.265** over WebRTC, and no transcoding.
-- **No NACK/retransmission, no FEC, no congestion control.** Only PLI and FIR
-  are advertised (both merely ask the encoder for a keyframe).
+- **Generic NACK, no RTX stream, no FEC, no congestion control.** When the
+  offer has `a=rtcp-fb:<pt> nack` (current browsers do), each session keeps
+  about 3 s of sent video (256 KB-1 MB per session, sized from the stream
+  bitrate) and resends lost packets unchanged. Video leaves paced at 2.5x the
+  stream bitrate (at least 1 Mbit/s); resends that would put a session more
+  than 100 ms behind are skipped. PLI and FIR ask the encoder for a keyframe.
+  All viewers share one encoder, so a slow viewer cannot lower the bitrate.
 - **Which browsers can play it depends on `videoN.profile`.** The answer's
   `profile-level-id` comes from the live SPS of the `webrtc.channel` stream,
   and `videoN.profile` defaults to `2` (High).

@@ -223,8 +223,7 @@ int bc_feed_pcm(const void *owner, const int16_t *pcm, int nsamp, int rate)
     int win = bc_elect_locked(owner, ms_now_us());
     pthread_mutex_unlock(&g_lock);
     if (!win) return 0;                   /* another talker holds the speaker */
-    speaker_write_pcm(owner, pcm, nsamp, rate);
-    return 1;
+    return speaker_write_pcm(owner, pcm, nsamp, rate) < 0 ? -1 : 1;
 }
 
 void bc_feed_rtp(const void *owner, const uint8_t *rtp, int len)

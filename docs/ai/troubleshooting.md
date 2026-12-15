@@ -1652,6 +1652,20 @@ The remaining audio share is Chrome's NetEq buffer (~120-150 ms) for the
 both halves leave back-to-back and NetEq treats that as a burst. So: for the
 lowest latency, leave audio off or play it on a wired/built-in output.
 
+**Video freezes for a second or more, now and then.** A lost packet is resent
+on NACK; at session end the log has one line per session:
+`<id>: resent N packets on NACK (G no longer held, B over budget, ring K KB);
+longest video send T ms (IDR|P, bytes), S over 30 ms`. `no longer held` = the
+packet was older than the ring (about 3 s); `over budget` = skipped because
+the session was more than 100 ms behind its pace. If losses are low and the
+freezes come at a fixed period, measure the camera's Wi-Fi link: ping it every
+0.2 s from a wired host (`ping -D -i 0.2`). Delays of 0.5-1.5 s at a fixed
+interval are a link stall (the camera receives nothing, then a burst); no
+sender setting fixes that. Seen with an ath10k access point: every 20 s it
+skipped beacons (AP kernel log `SWBA overrun on vdev 0, skipped old beacon`)
+and the camera got nothing for 0.2-1.6 s; the phase stayed the same across a
+camera reboot.
+
 ### 4.3a Remote viewing via WebTorrent trackers
 
 `src/webtorrent/`, build flag `USE_WEBTORRENT` (thingino Kconfig
@@ -1680,7 +1694,8 @@ ICE-lite/DTLS-SRTP path as WHEP. Check `GET /control` first:
 | `counters.stun_fail` grows, tracker `last_error: 605`, `srflx_last` empty | No answer from `webtorrent.stun_server` within 3 x 300 ms. The answer then has the host candidate only. | Check outbound UDP to the STUN server; another server via `webtorrent.stun_server`/`stun_port`. |
 | Answered (`counters.answered` grows) but no picture, `<sid>: no ICE/DTLS completion within 30s` | The direct UDP path did not open. No TURN: a symmetric NAT on either side (some mobile networks, CGNAT) defeats the hole punch. | Try the viewer from another network; LAN/VPN users can use WHEP directly. |
 | Picture but no sound, `webtorrent.audio = "none"` | No PCMU source: `audio.codec2 = none` with `audio.codec = aac`, or `audio.codec = pcma` (the viewer's offer has PCMU and Opus, not PCMA). Remote audio is PCMU from `audio.codec2 = pcmu` (static PT 0 in the answer; the browser's full offer has PCMU because share.js prefers it), or Opus in a `USE_STREAM_OPUS` build with `audio.codec = opus`. | `audio.codec2 = pcmu` with `audio.codec = aac`, or `audio.codec = pcmu` (restart). Also check the viewer is unmuted. |
-| No talk button | By design: answers are `sendonly`, no talk-back over WebRTC yet. | `/talk` on the LAN. |
+| No talk button | `webtorrent.talk = 0` (default), no backchannel in the build or `audio.backchannel = 0` at boot, `audio.spk_enabled = 0`, or remote audio is not PCMU: the answer is then `sendonly`. `GET /control` `webtorrent.talk` is the effective value. | `webtorrent.talk = 1` (live) with `audio.backchannel = 1` (restart) and `audio.codec2 = pcmu`. |
+| Talk button, nothing from the speaker | Another talker (RTSP backchannel, `/talk`) holds the speaker: log `talk-back dropped, another talker holds the speaker`; or log `talk-back dropped, the speaker is off or cannot be opened`. Or the speaker is off (`audio.spk_enabled`, volume). | Wait until the other talker stops; check the speaker on the LAN with `/talk`. |
 
 Privacy and access, to state plainly: the link is the only access control;
 whoever has it can watch while the feature is on. The trackers (third-party

@@ -275,7 +275,10 @@ http.tls_key    = /etc/ssl/private/timps.key
 # the viewer relays an offer stripped to Opus, but its browser's full offer
 # has PCMU (share.js prefers it; not PCMA), so the answer uses PT 0. Without
 # PCMU: Opus if built with USE_STREAM_OPUS and audio.codec = opus, else
-# video-only. No talk-back.
+# video-only.
+# Talk-back (viewer's Talk button -> speaker) only with webtorrent.talk = 1,
+# a backchannel build and audio.backchannel = 1; whoever has the link can
+# then also speak through the camera.
 # All keys except share_key apply live through POST /control.
 # webtorrent.enabled      = 0
 # webtorrent.tracker      = wss://tracker.openwebtorrent.com,wss://tracker.webtorrent.dev
@@ -293,6 +296,7 @@ http.tls_key    = /etc/ssl/private/timps.key
                                           # "<4-char prefix>_<share_key>", as raptor.
 # webtorrent.viewer_url   = https://viewer.thingino.com/share.html
 # webtorrent.max_sessions = 2             # of the 4 WebRTC slots; LAN WHEP keeps the rest
+# webtorrent.talk         = 0             # 1 = viewer microphone to the speaker (PCMU)
 
 # ---- SRT output (USE_SRT builds, libsrt) ----
 # MPEG-TS over SRT. Default mode is listener: ffplay srt://<ip>:9000

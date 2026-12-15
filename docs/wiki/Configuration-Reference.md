@@ -317,7 +317,7 @@ File-only, and the whole section only exists on `USE_WEBRTC` builds (which
 imply `USE_TLS` + `USE_CONTROL`). `GET /control` reports the resolved state as
 `caps.webrtc`. The top-level `README.md` § "WebRTC / WHEP" carries the media
 contract and its deliberate limitations (LAN/VPN only, H.264 + G.711 only, no
-NACK/FEC/congestion control, 4 concurrent sessions).
+FEC/congestion control, 4 concurrent sessions).
 
 | Key | Type | Default | Range | Live? | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -353,6 +353,7 @@ and its limits: [Streaming Protocols](Streaming-Protocols.md#remote-viewing-webt
 | `webtorrent.share_key` | string | `""` | 8–26 characters 0x21–0x7e, no space (else `606`) | **File-only**, or the `share`/`rotate` actions | **Secret.** Never in `GET /control`, the POST echo, `/events` or the log. Empty = 20 random `[a-zA-Z0-9]` generated at the first enable and written to `/etc/timps.conf` (raptor makes a new one at each start). The link key is raptor's 4-character prefix + `_` + this key. |
 | `webtorrent.viewer_url` | string | `https://viewer.thingino.com/share.html` | — | **Live** | Base of the link the `share` action returns: `<viewer_url>#key=<link key>`. The key rides in the URL fragment, which browsers do not send to the web server. |
 | `webtorrent.max_sessions` | int | 2 | 1–4 | **Live** | Remote viewers at once, out of the 4 WebRTC slots shared with LAN WHEP. A further offer is not answered (`counters.full`); nobody is evicted. |
+| `webtorrent.talk` | bool | 0 | 0/1 | **Live** (next offer) | Talk-back from the viewer page's Talk button to the camera speaker. Needs a backchannel build, `audio.backchannel = 1` at boot, `audio.spk_enabled = 1` and PCMU as remote audio. `0` also stops talk-back on running sessions within about a second. Whoever has the link can then speak through the camera. |
 
 Actions, not keys: `POST /control {"webtorrent":{"action":"share"}}` returns
 `"webtorrent":{"key":"<link key>","url":"<viewer_url>#key=<link key>"}`

@@ -388,7 +388,18 @@ hole-punch checks to the viewer's candidates.
 - IPv4 only. H.264 only: the stream the viewer page asks for (`video1`), or
   the other stream when that one is not a running H.264 stream. No H.265.
 - Audio is PCMU from `audio.codec2 = pcmu` (the WebRTC default) or
-  `audio.codec = pcmu`; `audio.codec = pcma` gives video only. No talk-back.
+  `audio.codec = pcmu`; `audio.codec = pcma` gives video only.
+- Talk-back (unreleased) only with `webtorrent.talk = 1` (default `0`; `0`
+  also stops it on running sessions), a build with the backchannel,
+  `audio.backchannel = 1` at boot and the speaker on: the viewer
+  page then shows its Talk button and the viewer's microphone goes to the
+  camera speaker as PCMU. Then whoever has the link can also speak through the
+  camera. One talker at a time across RTSP backchannel, `/talk` and remote
+  viewers. Tested on a host build (DTLS-SRTP from openssl, PCMU into a file)
+  and on a T31 camera (OpenIMP) over a local tracker with a scripted client
+  and with Chrome (speaker muted, digital silence). Opening the speaker at
+  the start of a talk burst takes ~240 ms and closing it ~175 ms; a writer
+  thread does that, so the video does not wait for it.
 - At most `webtorrent.max_sessions` remote viewers (default `2`, max `4`), out
   of the 4 WebRTC slots shared with LAN WHEP viewers; a further viewer is not
   answered, nobody is evicted.
