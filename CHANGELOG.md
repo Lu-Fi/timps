@@ -6,6 +6,8 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-15
+
 ### Added
 
 - WebTorrent remote viewing: talk-back from the viewer page's Talk button to
@@ -7624,7 +7626,8 @@ camera before fleet rollout.
   TrueType OSD, motion detection, RTSP-Digest / HTTP-Basic auth. Ingenic
   headers via the `ingenic-headers` submodule.
 
-[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/Lu-Fi/timps/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/Lu-Fi/timps/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/Lu-Fi/timps/compare/v1.13.5...v1.14.0
 [1.13.5]: https://github.com/Lu-Fi/timps/compare/v1.13.4...v1.13.5
 [1.13.4]: https://github.com/Lu-Fi/timps/compare/v1.13.3...v1.13.4
