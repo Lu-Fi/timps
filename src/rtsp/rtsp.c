@@ -12,6 +12,7 @@
 #include "../clients.h"
 #if defined(USE_TLS) || defined(USE_BACKCHANNEL)
 #include <fcntl.h>
+#include <poll.h>
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -523,7 +524,22 @@ static int r_recv(session *s, void *buf, int len, int nonblock)
             if (n < 0)  { errno = ECONNRESET; return -1; }  /* closed/error */
             return n;
         }
-        return ms_tls_read((ms_tls_conn*)s->tls, buf, len); /* blocking fd */
+        /* a slow-dripped record would hold one blocking mbedtls read past
+         * every control-phase deadline (#8): bound the whole read to the
+         * socket's receive timeout */
+        struct timeval tv = {0, 0}; socklen_t tl = sizeof tv;
+        int64_t lim_ms = 30000;
+        if (getsockopt(s->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, &tl) == 0 && (tv.tv_sec || tv.tv_usec))
+            lim_ms = (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+        int64_t end_ms = ms_now_us() / 1000 + lim_ms;
+        for (;;) {
+            int n = r_recv(s, buf, len, 1);
+            if (n >= 0 || errno != EAGAIN) return n;
+            int64_t left = end_ms - ms_now_us() / 1000;
+            if (left <= 0) { errno = ETIMEDOUT; return -1; }
+            struct pollfd pf = { s->fd, POLLIN, 0 };
+            if (poll(&pf, 1, (int)left) < 0 && errno != EINTR) return -1;
+        }
     }
 #endif
     return recv(s->fd, buf, len, nonblock ? MSG_DONTWAIT : 0);
@@ -1261,7 +1277,7 @@ static void log_send_fail(const char *session, int err, int64_t up_us)
                  strerror(err));
 }
 
-static void stream_loop(session *s)
+static void stream_loop(session *s, const char *pre, int prelen)
 {
     const ms_config *c = s->cfg;
     int64_t conn0_us = ms_now_us();   /* for the exit-reason line below */
@@ -1391,6 +1407,10 @@ static void stream_loop(session *s)
     /* keep the socket blocking so TCP-interleaved writes are never partial
      * (we poll for control input with MSG_DONTWAIT instead) */
     char ctl[2048]; int ctlhave = 0;
+    /* bytes the client sent after PLAY in the same read (#8) */
+    if (prelen > 0 && prelen < (int)sizeof(ctl)) { memcpy(ctl, pre, (size_t)prelen); ctlhave = prelen; }
+    ctl[ctlhave] = 0;
+    int ctl_pending = ctlhave > 0;
     int got_key = 0;   /* start clients on a keyframe for clean decode */
     int drop_warned = 0;   /* one WARN per session; per-drop detail stays LOGD */
     int64_t last_ctl_poll_us = 0;   /* P-04: rate-limit the nonblocking ctl poll */
@@ -1620,9 +1640,10 @@ static void stream_loop(session *s)
             n = r_recv(s, ctl+ctlhave, (int)sizeof(ctl)-1-ctlhave, 1);
         }
         if (n==0) break;                         /* peer closed */
-        if (n>0) {
-            last_act_us = now;                   /* A3: client is alive */
-            ctlhave += n; ctl[ctlhave]=0;
+        if (n>0 || ctl_pending) {
+            if (n>0) { last_act_us = now; ctlhave += n; }   /* A3: client is alive */
+            ctl_pending = 0;
+            ctl[ctlhave]=0;
             int close_conn = 0, progressed;
             do {
                 progressed = 0;
@@ -1751,8 +1772,18 @@ static void stream_loop(session *s)
              * noise. */
             if (now - last_rtcp_drain_us >= 1000000) {
                 last_rtcp_drain_us = now;
-                for (int t = 0; t < 2; t++) {
-                    int rfd = t ? s->a_udp[1] : s->v_udp[1];
+                /* the RTP sockets and the backchannel RTCP socket are drained
+                 * too (their buffers would fill), and every drain is bounded
+                 * so a flood cannot hold the stream loop (#8) */
+                int dfd[5] = { s->v_udp[1], s->a_udp[1], s->v_udp[0], s->a_udp[0],
+#ifdef USE_BACKCHANNEL
+                               s->bc_udp[1]
+#else
+                               -1
+#endif
+                             };
+                for (int t = 0; t < 5; t++) {
+                    int rfd = dfd[t];
                     if (rfd < 0) continue;   /* -1 for TCP sessions: no-op there */
                     /* the port half of the same test the backchannel drain
                      * does: this feeds the idle reaper, so accepting any
@@ -1762,9 +1793,9 @@ static void stream_loop(session *s)
                     uint16_t rport = (t ? &s->asink : &s->vsink)->dst_rtcp.sin_port;
                     uint8_t rr[512];
                     struct sockaddr_in from; socklen_t fl = sizeof from;
-                    while (recvfrom(rfd, rr, sizeof rr, MSG_DONTWAIT,
-                                    (struct sockaddr*)&from, &fl) > 0) {
-                        if (from.sin_addr.s_addr == s->peer.sin_addr.s_addr &&
+                    for (int k = 0; k < 64 && recvfrom(rfd, rr, sizeof rr, MSG_DONTWAIT,
+                                    (struct sockaddr*)&from, &fl) > 0; k++) {
+                        if (t < 2 && from.sin_addr.s_addr == s->peer.sin_addr.s_addr &&
                             (!rport || from.sin_port == rport))
                             last_act_us = now;
                         fl = sizeof from;
@@ -1889,7 +1920,7 @@ static void *client_thread(void *arg)
 #endif
         int cid = clients_add(kind, &s->peer, s->vchn, s->ua);
         s->vsink.cid = s->asink.cid = cid;
-        stream_loop(s);
+        stream_loop(s, buf, have);
         s->vsink.cid = s->asink.cid = -1;
         clients_del(cid);
         ms_creg_set_queue(&g_clientreg, s->slot, NULL);
