@@ -6,6 +6,18 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Recording: a write error (full card) no longer leaves an empty `.mp4` per
+  GOP. A segment without video is deleted and the next open waits 5 s (#9).
+- RTSP: a request sent right after `PLAY` in the same packet is answered
+  instead of dropped. RTSPS control reads are bounded by the socket timeout,
+  so a slow-dripped TLS record no longer outlasts the control-phase deadlines.
+  UDP sessions drain all their server sockets, at most 64 datagrams per socket
+  per pass (#8).
+- RTP/SRTP: the random start sequence number is taken from the lower half, so
+  a session never starts just below the 16-bit wrap (#10).
+
 ## [1.15.0] - 2026-12-15
 
 ### Added
