@@ -305,7 +305,7 @@ IMPLIBS ?= -l:libimp.a -l:libalog.a -l:libsysutils.a
 # against a distro/buildroot that only ships libfaac.so.
 FAACLIB ?= -l:libfaac.a
 
-.PHONY: all target sim clean strip test-auth test-clients test-config test-fmp4 test-fanqueue test-hub-pool test-hub-idr test-stun test-srtp test-wt test-wt-e2e test-wt-talk sim-wt test-daynight-sun test-daynight-read test-timelapse-prune test-record-ring test-fs-rot test-fs-ref test-libimp-check test-stopgate test-dn-replay test-hub-hold test-roi
+.PHONY: all target sim clean strip test-auth test-clients test-config test-fmp4 test-fanqueue test-hub-pool test-hub-idr test-stun test-srtp test-wt test-wt-e2e test-wt-talk sim-wt test-daynight-sun test-daynight-read test-timelapse-prune test-record-ring test-fs-rot test-fs-ref test-libimp-check test-stopgate test-presync test-dn-replay test-hub-hold test-roi
 
 all: target
 
@@ -619,6 +619,11 @@ test-fs-ref:
 
 # Host-only test for the stop-gate kick (src/util.c) that wakes the
 # day/night thread for an Idle-Dark consumer. Exit code is the result.
+test-presync:
+	$(HOSTCC) $(CFLAGS) -Isrc scripts/test_presync.c src/util.c src/log.c \
+	  $(LDFLAGS) -lpthread -o $(BIN)-presynctest
+	@./$(BIN)-presynctest; rc=$$?; rm -f $(BIN)-presynctest; exit $$rc
+
 test-stopgate:
 	$(HOSTCC) $(CFLAGS) -Isrc scripts/test_stopgate.c src/util.c src/log.c \
 	  $(LDFLAGS) -lpthread -o $(BIN)-stopgatetest

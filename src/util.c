@@ -518,3 +518,97 @@ const char *ms_qparam(const char *path, const char *name)
     }
     return NULL;
 }
+
+/* ---- pre-sync media files (#5) ---- */
+#include "log.h"
+#include <pthread.h>
+#include <string.h>
+#include <time.h>
+
+#define PRESYNC_MARKER "/run/sync_success"
+#define PRESYNC_CAP    (128*1024)
+#define PRESYNC_STEP_S 2
+
+static pthread_mutex_t g_ps_lock = PTHREAD_MUTEX_INITIALIZER;
+static int     g_ps_state;          /* 0 = not started, 1 = tracking, 2 = synced */
+static int64_t g_ps_off;            /* realtime - monotonic at start, us */
+static time_t  g_ps_start;          /* wall clock at start */
+static char   *g_ps_buf;            /* NUL-separated paths */
+static size_t  g_ps_len;
+static int64_t g_ps_next_us;
+
+static int64_t ps_off_now(void)
+{
+    struct timespec r, m;
+    clock_gettime(CLOCK_REALTIME, &r);
+    clock_gettime(CLOCK_MONOTONIC, &m);
+    return ((int64_t)r.tv_sec - m.tv_sec) * 1000000 + (r.tv_nsec - m.tv_nsec) / 1000;
+}
+
+/* under g_ps_lock */
+static void ps_start(void)
+{
+    if (g_ps_state) return;
+    if (access(PRESYNC_MARKER, F_OK) == 0) { g_ps_state = 2; return; }
+    g_ps_state = 1;
+    g_ps_off = ps_off_now();
+    g_ps_start = time(NULL);
+}
+
+/* under g_ps_lock */
+static void ps_finish(int64_t step_us)
+{
+    long n = 0;
+    time_t step = (time_t)((step_us + (step_us < 0 ? -500000 : 500000)) / 1000000);
+    time_t old_now = time(NULL) - step;
+    for (size_t i = 0; step_us && i < g_ps_len; i += strlen(g_ps_buf + i) + 1) {
+        struct stat st;
+        const char *p = g_ps_buf + i;
+        /* a file written after the step already carries the right time */
+        if (stat(p, &st) != 0 || st.st_mtime > old_now + 1) continue;
+        struct timespec ts[2];
+        ts[0].tv_sec = st.st_atime + step; ts[0].tv_nsec = 0;
+        ts[1].tv_sec = st.st_mtime + step; ts[1].tv_nsec = 0;
+        if (utimensat(AT_FDCWD, p, ts, 0) == 0) n++;
+    }
+    if (step_us)
+        LOGI("UTIL", "clock set (step %+llds): moved the time of %ld file(s) written before",
+             (long long)step, n);
+    free(g_ps_buf); g_ps_buf = NULL; g_ps_len = 0;
+    g_ps_state = 2;
+}
+
+void ms_presync_check(void)
+{
+    int64_t now = ms_now_us();
+    pthread_mutex_lock(&g_ps_lock);
+    ps_start();
+    if (g_ps_state == 1 && now >= g_ps_next_us) {
+        g_ps_next_us = now + 1000000;
+        int64_t step = ps_off_now() - g_ps_off;
+        int big = step > PRESYNC_STEP_S * 1000000LL || step < -PRESYNC_STEP_S * 1000000LL;
+        if (big || access(PRESYNC_MARKER, F_OK) == 0) ps_finish(big ? step : 0);
+    }
+    pthread_mutex_unlock(&g_ps_lock);
+}
+
+void ms_presync_note(const char *path)
+{
+    pthread_mutex_lock(&g_ps_lock);
+    ps_start();
+    size_t l = strlen(path) + 1;
+    if (g_ps_state == 1 && g_ps_len + l <= PRESYNC_CAP) {
+        if (!g_ps_buf) g_ps_buf = malloc(PRESYNC_CAP);
+        if (g_ps_buf) { memcpy(g_ps_buf + g_ps_len, path, l); g_ps_len += l; }
+    }
+    pthread_mutex_unlock(&g_ps_lock);
+}
+
+int ms_presync_recent(time_t mtime)
+{
+    pthread_mutex_lock(&g_ps_lock);
+    ps_start();
+    int r = g_ps_state == 1 && mtime >= g_ps_start - 1;
+    pthread_mutex_unlock(&g_ps_lock);
+    return r;
+}

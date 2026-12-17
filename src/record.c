@@ -202,7 +202,8 @@ typedef struct { int64_t mt; char path[336]; } prune_cand;
  * must not go first. */
 static void cand_add(prune_cand *c, int *n, const char *path, time_t t)
 {
-    int64_t mt = (int64_t)t < MS_SANE_EPOCH ? (int64_t)t + ((int64_t)1 << 40) : (int64_t)t;
+    int64_t mt = (int64_t)t < MS_SANE_EPOCH || ms_presync_recent(t) ? (int64_t)t + ((int64_t)1 << 40)
+                                                                   : (int64_t)t;
     if (*n==PRUNE_BATCH && mt>=c[PRUNE_BATCH-1].mt) return;
     int i = (*n<PRUNE_BATCH) ? (*n)++ : PRUNE_BATCH-1;
     for (; i>0 && c[i-1].mt>mt; i--) c[i]=c[i-1];
@@ -505,6 +506,7 @@ static int seg_open(int chn, const ms_record_cfg *rc)
     w_vfrags=0;
     snprintf(w_path,sizeof w_path,"%s",path);
     status_set(1,(long long)n,path);
+    ms_presync_note(path);
     LOGI(MOD,"recording -> %s",path);
     return 0;
 }
@@ -759,6 +761,7 @@ static void *rec_thread(void *arg)
 
     while (!ms_stopgate_stopped(&g_gate)){
         free_mb_refresh(&free_next_us);
+        ms_presync_check();
         /* read the live config every pass so channel / mode / pre-roll changes
          * from /control take effect WITHOUT a daemon restart (the thread used to
          * freeze these at start, so picking "Substream" or switching mode in the

@@ -1764,6 +1764,13 @@ behaviour — oldest recordings are deleted to keep `min_free_mb` free.
 "Oldest" is by mtime, and on a camera without an RTC the footage written after
 a power cut but before NTP sync carries a ~1970 mtime: v1.9.27 deleted exactly
 that footage first. **since v1.9.28** pre-2025 mtimes count as newest.
+thingino, however, boots on the firmware build time, which is after 2025.
+**since v1.15.1** timps notes every segment and shot written before the first
+sync (`/run/sync_success`, written by thingino's ntpd callback, or a clock
+step of more than 2 s). Until then those files count as newest; at the step
+their mtimes are moved by the step (`clock set (step +<N>s): moved the time of
+<n> file(s) written before`, LOGI). File names keep the build-time date. Files
+of a run that ended before any sync keep the build-time mtime.
 
 **How the three record switches actually combine** (`want_write()` in
 `src/record.c`), because the precedence surprises people:
@@ -1852,6 +1859,9 @@ build lacks `USE_FAAC` (see §6.1).
   every shot**; if a user reports a vanished timelapse archive, that is the
   first question. Shots with a pre-2025 (pre-NTP) mtime were also pruned on
   the first pass; they no longer are.
+  **since v1.15.1** the same applies to shots taken on thingino's build-time
+  clock before the first NTP sync (see §5.1); until that sync a shot never
+  replaces an existing file of the same name, it gets a `-N` suffix.
 
 ### 5.5 Out-of-memory symptoms
 
