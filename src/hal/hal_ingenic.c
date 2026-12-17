@@ -1904,6 +1904,29 @@ static void t41_set_module_ratio(IMPISPModuleRatioArrayList m, const char *key,
 #ifdef ISP_HAS_AE_MAX_AGAIN
 static int g_ae_agcap;      /* a max_again cap is in force */
 #endif
+#if !defined(NO_TUNINGS) && !defined(ISP_NEW_TUNING_API)
+/* classic SoCs (#14): 160/80 means the sensor bin's caps, which the driver
+ * also reloads on a running-mode change, so the default is never written.
+ * The bin value is read before the first custom cap and written back when
+ * the key returns to the default. */
+static int isp_gain_cap(int dg, int v)
+{
+    static int custom[2];
+    static uint32_t bin[2];
+    if (v == (dg ? IMAGE_MAX_DGAIN_DEF : IMAGE_MAX_AGAIN_DEF)) {
+        if (!custom[dg]) return 1;
+        custom[dg] = 0;
+        v = (int)bin[dg];
+    } else if (!custom[dg]) {
+        int rc = dg ? IMP_ISP_Tuning_GetMaxDgain(&bin[dg]) : IMP_ISP_Tuning_GetMaxAgain(&bin[dg]);
+        if (rc) { LOGW(MOD, "GetMax%sgain failed (rc=%d)", dg ? "D" : "A", rc); return 1; }
+        custom[dg] = 1;
+    }
+    if (dg) IMP_ISP_Tuning_SetMaxDgain((uint32_t)v);
+    else    IMP_ISP_Tuning_SetMaxAgain((uint32_t)v);
+    return 1;
+}
+#endif
 static int isp_apply_image(const char *k)
 {
 #if defined(NO_TUNINGS)
@@ -2079,8 +2102,8 @@ static int isp_apply_image(const char *k)
         return 0;
 #endif
     }
-    if (!strcmp(k,"max_again")){ IMP_ISP_Tuning_SetMaxAgain((uint32_t)im->max_again); return 1; }
-    if (!strcmp(k,"max_dgain")){ IMP_ISP_Tuning_SetMaxDgain((uint32_t)im->max_dgain); return 1; }
+    if (!strcmp(k,"max_again")) return isp_gain_cap(0, im->max_again);
+    if (!strcmp(k,"max_dgain")) return isp_gain_cap(1, im->max_dgain);
 #ifdef ISP_T30_RATIO
     if (!strcmp(k,"sinter_strength")){ IMP_ISP_Tuning_SetSinterStrength(t30_ratio(im->sinter_strength)); return 1; }
     if (!strcmp(k,"temper_strength")){ IMP_ISP_Tuning_SetTemperStrength(t30_ratio(im->temper_strength)); return 1; }
