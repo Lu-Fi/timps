@@ -73,11 +73,11 @@ void rtp_track_init(rtp_track *t, int pt, uint32_t clock_rate, int mtu,
     struct { uint32_t ssrc, ts; uint16_t seq; } rnd;
     if (urand_bytes(&rnd, sizeof rnd) == 0) {
         t->ssrc    = rnd.ssrc;
-        t->seq     = rnd.seq;
+        t->seq     = rnd.seq & 0x7FFF;   /* far from the wrap: SRTP ROC guess (#10) */
         t->ts_base = rnd.ts;
     } else {
         t->ssrc = ((uint32_t)rand()<<16) ^ (uint32_t)rand() ^ (uint32_t)time(NULL);
-        t->seq  = (uint16_t)rand();
+        t->seq  = (uint16_t)(rand() & 0x7FFF);
         t->ts_base = (uint32_t)rand();
     }
     t->last_sr_us = 0;

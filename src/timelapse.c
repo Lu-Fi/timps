@@ -81,7 +81,7 @@ static void prune_old(const char *base, time_t cutoff, int depth)
             }
             /* a pre-NTP-sync mtime says nothing about the shot's age */
             if (l>4 && !strcmp(p+l-4,".jpg") && s.st_mtime<cutoff &&
-                (long)s.st_mtime >= MS_SANE_EPOCH){
+                (long)s.st_mtime >= MS_SANE_EPOCH && !ms_presync_recent(s.st_mtime)){
                 if (unlink(p)==0) LOGI(MOD,"pruned %s",p);
             }
         }
@@ -165,8 +165,14 @@ static int shot_write(const ms_pkt *p)
         return -1;
     }
     rootfs_warned=0;
-    char path[512], tmp[520];
-    time_t t = ms_media_path(path,sizeof path,dir,"timelapses",name,".jpg");
+    char stem[500], path[512], tmp[520];
+    time_t t = ms_media_path(stem,sizeof stem,dir,"timelapses",name,"");
+    snprintf(path,sizeof path,"%s.jpg",stem);
+    /* boots without NTP repeat the same names: before the sync, never
+     * replace a shot (#5); a fixed name still overwrites once synced */
+    int presync = ms_presync_recent(time(NULL));
+    for (int i=1; presync && i<1000 && access(path,F_OK)==0; i++)
+        snprintf(path,sizeof path,"%s-%d.jpg",stem,i);
     snprintf(tmp,sizeof tmp,"%s.tmp",path);
     ms_mkdirs(path);
     FILE *f=ms_fopen_wb(tmp);
@@ -183,6 +189,7 @@ static int shot_write(const ms_pkt *p)
     g_count++; g_last_t=t;
     snprintf(g_lastfile,sizeof g_lastfile,"%.*s",(int)sizeof(g_lastfile)-1,path);
     pthread_mutex_unlock(&g_lock);
+    ms_presync_note(path);
     LOGI(MOD,"snapshot -> %s (%zu bytes)",path,p->len);
     return 0;
 }
@@ -227,6 +234,7 @@ static void *tl_thread(void *arg)
     int cur_src=-1;                 /* last announced source, -1 = idle */
 
     while (!ms_stopgate_stopped(&g_gate)){
+        ms_presync_check();
         /* read the live config every pass so channel/interval changes from
          * /control take effect without a daemon restart (like record.c).
          * F-02: snapshot the whole timelapse section once per pass under the

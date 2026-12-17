@@ -315,6 +315,15 @@ int ms_path_unsafe(const char *dir, const char *name);
  * sync carries a ~1970 mtime; the pruners must not read that as "oldest". */
 #define MS_SANE_EPOCH 1735689600L
 
+/* Files written before the first NTP sync (#5). thingino boots on the build
+ * time, which passes MS_SANE_EPOCH. Until /run/sync_success exists (or the
+ * clock steps), new media files are noted; on the first step their mtimes are
+ * moved by the step. ms_presync_recent(): 1 while unsynced for a file written
+ * by this run, which pruning must not read as old. */
+void ms_presync_note(const char *path);
+void ms_presync_check(void);
+int  ms_presync_recent(time_t mtime);
+
 /* 1 if dir (or, while it does not exist yet, its nearest existing ancestor)
  * is on the root filesystem - e.g. an SD mount point with no card in it.
  * record.dir/timelapse.dir are POSTable; recording there wears out the flash.
