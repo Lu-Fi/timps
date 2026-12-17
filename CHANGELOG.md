@@ -17,6 +17,18 @@ semantic versioning.
   per pass (#8).
 - RTP/SRTP: the random start sequence number is taken from the lower half, so
   a session never starts just below the 16-bit wrap (#10).
+- Recording and timelapse before the first NTP sync: thingino boots on the
+  firmware build time, which passed the old "before 2025 = unsynced" test.
+  Files written before the sync (`/run/sync_success` or a clock step > 2 s)
+  now count as newest for pruning, their mtimes are moved by the step, and a
+  timelapse shot no longer replaces an existing file of the same name before
+  the sync (#5).
+- `image.max_again` / `image.max_dgain` on T10..T31 and C100: the defaults
+  160/80 now mean the sensor bin's caps and are never written. Before, boot
+  wrote 160 and the first day/night switch left the bin's cap (e.g. 220 on
+  IMX307), and a configured 160 was not re-applied after a switch. Any other
+  value is re-applied after each switch; returning to the default writes the
+  bin value back (#14).
 
 ## [1.15.0] - 2026-12-15
 
