@@ -340,6 +340,9 @@ static int       w_chn;
 static int64_t   w_sync_us;    /* last fflush+fsync (M7 periodic durability) */
 static off_t     w_sub_off;    /* bytes handed to writeback at the last sync tick */
 static off_t     w_adv_off;    /* bytes already dropped from the page cache */
+static char      w_path[512];
+static int       w_vfrags;     /* video fragments written into this segment */
+static int64_t   w_err_until_us; /* no new segment before this after a write error */
 
 /* how often the open segment is flushed+fsync'd to media; without this a
  * power cut loses up to segment_s of recording from the page cache (M7) */
@@ -364,6 +367,10 @@ static off_t     w_adv_off;    /* bytes already dropped from the page cache */
 #endif
 
 static void seg_close(void);   /* fwd: seg_write closes on a write error */
+static void seg_fail(void);
+#ifndef REC_WERR_RETRY_US
+#define REC_WERR_RETRY_US (5*1000000LL)
+#endif
 
 static void status_set(int rec, long long bytes, const char *file)
 {
@@ -495,6 +502,8 @@ static int seg_open(int chn, const ms_record_cfg *rc)
     ms_buf_free(&seg);
     w_got_key=0; w_start_us=ms_now_us(); w_chn=chn; w_sync_us=w_start_us;
     w_sub_off=0; w_adv_off=0;
+    w_vfrags=0;
+    snprintf(w_path,sizeof w_path,"%s",path);
     status_set(1,(long long)n,path);
     LOGI(MOD,"recording -> %s",path);
     return 0;
@@ -596,7 +605,7 @@ static void seg_write(ms_pkt *p)
         int werr = fflush(w_fp)!=0 ? errno : 0;
         if (!werr){
             long wn = writev_all(fileno(w_fp), fi.iov, fi.niov);
-            if (wn < 0) werr = errno; else wrote = (size_t)wn;
+            if (wn < 0) werr = errno; else { wrote = (size_t)wn; w_vfrags++; }
         }
         if (werr){
             /* SD yanked / disk full: stop the segment so status stops claiming
@@ -604,7 +613,7 @@ static void seg_write(ms_pkt *p)
              * off and retries) instead of silently looking healthy. */
             LOGE(MOD,"segment write failed (%s), closing",strerror(werr));
             note_werr("write", werr);
-            seg_close(); return;
+            seg_fail(); return;
         }
     } else if (frag.len){
         wrote = frag.len;
@@ -613,7 +622,7 @@ static void seg_write(ms_pkt *p)
             int e=errno;   /* before LOGE, which may clobber errno */
             LOGE(MOD,"segment write failed (%s), closing",strerror(e));
             note_werr("write", e);
-            seg_close(); return;
+            seg_fail(); return;
         }
     }
     if (wrote){
@@ -630,7 +639,7 @@ static void seg_write(ms_pkt *p)
                 int e=errno;
                 LOGE(MOD,"segment flush failed (%s), closing",strerror(e));
                 note_werr("flush", e);
-                seg_close(); return;
+                seg_fail(); return;
             }
             int fd=fileno(w_fp);
             /* drop what the PREVIOUS tick submitted: append-only data nobody
@@ -667,6 +676,17 @@ static void seg_close(void)
     }
     LOGI(MOD,"segment closed (%lld bytes)",g_curbytes);
     status_set(0,0,"");
+}
+
+/* write error (#9): a segment without a video fragment is dropped, and the
+ * writer waits before the next open - on a full card the open succeeds and
+ * the first write fails, which left one empty .mp4 per GOP */
+static void seg_fail(void)
+{
+    int empty = !w_vfrags;
+    seg_close();
+    if (empty && unlink(w_path)==0) LOGW(MOD,"removed empty segment %s",w_path);
+    w_err_until_us = ms_now_us() + REC_WERR_RETRY_US;
 }
 
 /* Write the buffered pre-roll, starting at the OLDEST keyframe still in the
@@ -901,7 +921,7 @@ static void *rec_thread(void *arg)
         }
 
         if (writing){
-            if (!w_fp && ms_now_us() >= open_retry_us){
+            if (!w_fp && ms_now_us() >= open_retry_us && ms_now_us() >= w_err_until_us){
                 /* only drop the pre-roll once recording actually started; a
                  * transient seg_open failure keeps the ring for the retry */
                 if (seg_open(chn,&rc)==0){
