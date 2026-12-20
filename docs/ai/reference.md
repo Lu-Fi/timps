@@ -1332,7 +1332,11 @@ above (`-H`: against the IMP headers of every SoC).
   the counter itself. **since v1.9.20** the hub counts the
   eviction itself, so a client wedged in `send()` shows up too - before, a
   consumer that never popped again was never counted. No config key either
-  way.
+  way. **since v1.15.1:** on a link that keeps overflowing, the recovery
+  interval doubles from 1 s up to 8 s (back to 1 s after a quiet 5 s + the
+  interval), and an RTSP client skips the rest of a GOP it lost frames from
+  until the next keyframe. On a T10 over a weak Wi-Fi link (vendor libimp)
+  this took ch0 from ~11 to ~23 fps (Lu-Fi/openimp#1611).
 - **A recording has a gap, then a second of smeared picture** — up to v1.9.18
   the recorder muxed the headless GOP after a queue overflow.
   **since v1.9.19** it freezes and resumes at the next keyframe,

@@ -1471,6 +1471,9 @@ static void stream_loop(session *s, const char *pre, int prelen)
             LOGD(MOD,"session=%s chn=%d: overflow dropped %s - IDR re-requested",
                  s->session, s->vchn, qs.dropped_key ? "a keyframe" : "P-frame(s)");
             hub_request_idr_recovery(s->vchn);
+            /* the rest of this GOP cannot be decoded: sending it only keeps
+             * a slow link saturated (#1611) */
+            got_key = 0;
         }
         if (p) {
             /* trace.h: `now` IS the post-pop instant, so t_pop costs nothing

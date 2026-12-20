@@ -90,6 +90,14 @@ void hub_request_idr_warmup(int src)
     if (go && g_idr_cb) g_idr_cb(src);
 }
 
+/* recovery backoff (#1611): an IDR is the largest frame, so on a link that
+ * keeps overflowing each forced one causes the next overflow. Every recovery
+ * IDR granted within HUB_IDR_STORM_US of the previous one doubles the interval
+ * up to HUB_IDR_RECOVERY_MAX_US; beyond the GOP length the natural keyframe
+ * comes first and cancels the request. A quiet HUB_IDR_STORM_US resets it. */
+static int64_t g_rec_last_us[MS_MAX_VSTREAM];
+static int64_t g_rec_iv_us[MS_MAX_VSTREAM];
+
 int hub_request_idr_recovery(int src)
 {
     if ((unsigned)src >= MS_MAX_VSTREAM) { hub_request_idr(src); return 1; }
@@ -97,8 +105,20 @@ int hub_request_idr_recovery(int src)
      * until a keyframe re-ask per packet; without this each of those costs a
      * syscall (no vDSO here) and a global lock for nothing. */
     if (g_idr_pending[src]) return 0;
-    int go = idr_gate(src, HUB_IDR_RECOVERY_MIN_US);
-    if (go && g_idr_cb) g_idr_cb(src);
+    int64_t now = ms_now_us();
+    pthread_mutex_lock(&g_idr_lock);
+    int64_t iv = g_rec_iv_us[src];
+    if (!iv || now - g_rec_last_us[src] >= HUB_IDR_STORM_US + iv) iv = HUB_IDR_RECOVERY_MIN_US;
+    pthread_mutex_unlock(&g_idr_lock);
+    int go = idr_gate(src, iv);
+    if (go) {
+        pthread_mutex_lock(&g_idr_lock);
+        int storm = g_rec_last_us[src] && now - g_rec_last_us[src] < HUB_IDR_STORM_US + iv;
+        g_rec_iv_us[src] = storm && iv < HUB_IDR_RECOVERY_MAX_US ? iv * 2 : iv;
+        g_rec_last_us[src] = now;
+        pthread_mutex_unlock(&g_idr_lock);
+        if (g_idr_cb) g_idr_cb(src);
+    }
     return go;
 }
 

@@ -134,6 +134,12 @@ void        hub_request_idr_since(int src, int64_t since_us);
 #ifndef HUB_IDR_RECOVERY_MIN_US
 #define HUB_IDR_RECOVERY_MIN_US (1000000LL)
 #endif
+#ifndef HUB_IDR_RECOVERY_MAX_US
+#define HUB_IDR_RECOVERY_MAX_US (8000000LL)
+#endif
+#ifndef HUB_IDR_STORM_US
+#define HUB_IDR_STORM_US (5000000LL)
+#endif
 /* A consumer healing from a fanqueue overflow. Rate-limited per stream against
  * every other consumer's recovery request (and against any start request, which
  * delivers the same keyframe anyway). Returns 1 if the request went to the

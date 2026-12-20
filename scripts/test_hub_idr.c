@@ -267,6 +267,30 @@ static void t_stalled_consumer_counted(void)
     fanqueue_free(&u);
 }
 
+/* #1611: on a link that keeps overflowing, back-to-back recovery IDRs double
+ * the interval (up to HUB_IDR_RECOVERY_MAX_US); a quiet spell resets it. */
+static void t_recovery_backoff(void)
+{
+    const int src = 0;
+    cur = "recovery backoff";
+    usleep(HUB_IDR_STORM_US + HUB_IDR_RECOVERY_MAX_US + 20000);   /* quiet: reset */
+    publish(src, 1);                                  /* clears any pending request */
+    int base = g_idr[src];
+    ck_eq(hub_request_idr_recovery(src), 1, "first recovery after a quiet spell is issued");
+    usleep(HUB_IDR_RECOVERY_MIN_US + 10000);
+    ck_eq(hub_request_idr_recovery(src), 1, "one interval later: issued, interval doubles");
+    usleep(HUB_IDR_RECOVERY_MIN_US + 10000);
+    ck_eq(hub_request_idr_recovery(src), 0, "one base interval later: deferred now");
+    publish(src, 1);                                  /* natural keyframe cancels it */
+    usleep(HUB_IDR_RECOVERY_MIN_US * 2 + 10000);
+    ck_eq(hub_request_idr_recovery(src), 1, "after the doubled interval: issued");
+    ck_eq(g_idr[src] - base, 3, "three IDRs forced");
+    usleep(HUB_IDR_STORM_US + HUB_IDR_RECOVERY_MAX_US + 20000);
+    ck_eq(hub_request_idr_recovery(src), 1, "after a quiet spell: issued");
+    usleep(HUB_IDR_RECOVERY_MIN_US + 10000);
+    ck_eq(hub_request_idr_recovery(src), 1, "and the base interval applies again");
+}
+
 int main(void)
 {
     printf("hub shared IDR clock\n\n");
@@ -283,6 +307,7 @@ int main(void)
     t_warmup_flood_bounded();
     t_encoder_start_one_idr();
     t_stalled_consumer_counted();
+    t_recovery_backoff();
 
     printf("\n%d/%d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
