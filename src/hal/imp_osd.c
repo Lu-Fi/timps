@@ -529,7 +529,11 @@ static void refresh_text(osd_stream *s, osd_region *rg)
 #endif
     a.data.picData.pData=bgra;
     if (IMP_OSD_SetRgnAttr(rg->rgn, &a) != 0){
-        LOGW(MOD,"osd s%d i%d: IMP_OSD_SetRgnAttr failed - keeping the previous picture", s->si, rg->item);
+        static ms_ratelog rl = MS_RATELOG_INIT;
+        unsigned muted;
+        if (ms_ratelog_due(&rl, &muted))
+            LOGW(MOD,"osd s%d i%d: IMP_OSD_SetRgnAttr failed - keeping the previous picture (+%u)",
+                 s->si, rg->item, muted);
         free(bgra);   /* libimp still shows rg->buf, which stays */
         osd_text_failed(rg, txt, now + 10*1000000LL);
         return;
