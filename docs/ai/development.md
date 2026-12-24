@@ -55,6 +55,20 @@ whenever the SoC has both (state per SoC: `docs/wiki/Platform-SDK-Support.md`).
   `scripts/check-weak-imports.sh` after adding an OpenIMP marker.
 - Size: report the `timpsd` size before/after for every feature
   (`size timpsd` on the stripped target build).
+- CI (`.github/workflows/ci.yml`, on pushes to `main` and on pull requests)
+  runs the same checks through three scripts you can run locally:
+  `scripts/ci-host-tests.sh` (the host tests above except the mbedTLS and
+  replay ones, plus `check-config-keys.sh`), `scripts/ci-mbedtls.sh <prefix>
+  [tarball]` (a host mbedTLS 3.6.7 with DTLS-SRTP and threading, SHA-256
+  checked) for `test-wt-e2e` / `test-wt-talk`, and
+  `scripts/ci-compile-check.sh <PLATFORM> [mbedtls-include]`, which compiles
+  (without linking) the camera build with the host compiler against
+  `include/` for every `PLATFORM`, once with the defaults and once with
+  OpenIMP and every optional feature. That catches `#ifdef` and header
+  breaks the sim never compiles; it is not a MIPS build, so size and
+  MIPS-only warnings still need the thingino toolchain.
+  `dn-replay.yml` runs `test-dn-replay` when the day/night engine or its
+  inputs change, or by hand.
 
 ## 3. A test binary without a firmware image
 

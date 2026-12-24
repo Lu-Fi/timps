@@ -42,3 +42,4 @@ _docs/
 .claude/
 dev_notes/*.jpg
 dev_notes/*.png
+ci-logs/
