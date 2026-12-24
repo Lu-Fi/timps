@@ -2365,6 +2365,13 @@ int config_write_keys(const char *path, const char *const *keys,
 
     int last_nl = 1;                         /* does the copied body end in '\n'? */
     FILE *in = fopen(path, "r");
+    if (!in && errno != ENOENT){
+        /* EMFILE/EIO is not "no file yet": writing only the changed keys
+         * would replace the whole config */
+        LOGE(MOD,"cannot read %s (%s) - config rewrite aborted, "
+                 "setting live but NOT persisted", path, strerror(errno));
+        fclose(out); remove(tmp); goto unlock;
+    }
     if (in){
         char line[512];
         while (fgets(line, sizeof line, in)){

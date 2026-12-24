@@ -34,6 +34,9 @@ semantic versioning.
   frames skips the rest of that GOP instead of sending P-frames it cannot
   decode (Lu-Fi/openimp#1611). Other consumers of the same stream, WebRTC
   PLIs included, then wait up to one GOP for their keyframe.
+- Saving a `/control` change no longer replaces `/etc/timps.conf` with only
+  the changed keys when the file exists but cannot be opened (EMFILE, EIO);
+  the change stays live and is reported as not persisted.
 
 ## [1.15.0] - 2026-12-15
 

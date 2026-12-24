@@ -279,6 +279,23 @@ int main(void)
         } else printf("ok   %-46s mode = 600\n", "rewrite keeps the file mode");
     }
 
+    /* an unreadable config is not a missing one: the rewrite must not
+     * replace it with only the changed keys (review 2026-12-24) */
+    if (geteuid() != 0) {
+        write_conf("record.dir = /mnt/a\nrecord.name = keep\n");
+        chmod(g_path, 0200);
+        const char *k[] = { "record.dir" }, *v[] = { "/mnt/b" };
+        int rc = config_write_keys(g_path, k, v, 1);
+        chmod(g_path, 0600);
+        static ms_config c; char got[256] = "";
+        config_load(&c, g_path);
+        config_get_kv(&c, "record.name", got, sizeof got);
+        if (rc == 0 || strcmp(got, "keep")) {
+            printf("FAIL unreadable config rewritten (rc %d, record.name [%s])\n", rc, got);
+            g_fail++;
+        } else printf("ok   %-46s rc = %d\n", "unreadable config left alone", rc);
+    }
+
     if (g_fail){ printf("\n%d config parser test(s) FAILED\n", g_fail); return 1; }
     printf("\nall config parser tests passed\n");
     return 0;
