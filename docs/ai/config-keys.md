@@ -231,10 +231,10 @@ the 3 s window of §1.4; never with `"persist":false`) — but it is a
 
 `PLATFORM` values the `Makefile` has a branch for: **T10, T20, T21, T23,
 T30, T31, T32, T33, T40, T41, C100** (T32/T33 experimental, OpenIMP only,
-since v1.13.0). There is **no validation**: the `IMP_INC` selection
-ends in an `else` branch that falls back to the **T31** headers, so an unknown
-or misspelled `PLATFORM` builds silently against T31 headers while
-`-DPLATFORM_<X>` matches no `*_caps.h` condition. `A1` is not a selectable
+since v1.13.0). **Since v1.15.1** an unknown or misspelled `PLATFORM` stops
+the build with an error unless `IMP_INC` is given; before, it built silently
+against the T31 headers while `-DPLATFORM_<X>` matched no `*_caps.h`
+condition. `A1` is not a selectable
 `PLATFORM` value. A build with no `PLATFORM_*` macro (the x86 host sim) enables
 every capability so the WebUI can be exercised.
 
@@ -1171,7 +1171,7 @@ Every key is `F_CTRL` and the running recorder reads them **live** — no restar
 | `record.segment_s` | int | `60` | 0..86400 | live | `0` = single file, no rotation. Alias `record.segment`. |
 | `record.pre_roll_s` | int | `3` | 0..60 | live | Motion mode: buffered seconds kept before the trigger. Alias `record.pre_roll`. |
 | `record.post_roll_s` | int | `10` | **1..300** | live | Alias `record.post_roll`. **Floor is 1, not 0, deliberately:** motion-triggered recording gates on `last_ms < post_roll_s*1000`, which at 0 is never true even for the triggering event, so `mode=motion` would record nothing at all with `enabled:true` and no warning. |
-| `record.min_free_mb` | int | `200` | 0..1048576 | live | Delete oldest segments until at least this much is free. Only files under `<record.dir>/<hostname>/records` are deleted; **since v1.15.1** directories left empty are removed on the next prune walk. |
+| `record.min_free_mb` | int | `200` | 0..1048576 | live | Delete oldest segments until at least this much is free. Only files under `<record.dir>/<hostname>/records` are deleted; **since v1.15.1** directories left empty are removed on the next prune walk, a failed delete (read-only card) stops recording with `last_error` and retries after 5 s, and an unreachable target names other `<record.dir>/<host>/records` trees (a renamed camera) in the log. |
 | `record.audio` | bool | `1` | — | live | Mux audio into the recording when available. |
 
 Non-config commands on the same section (not persisted):
@@ -1196,7 +1196,7 @@ Requires `USE_TIMELAPSE` (`BR2_PACKAGE_TIMPS_TIMELAPSE`, default y). Every key i
 | `timelapse.dir` | string[128] | `/mnt/mmcblk0p1` | — | live | Shots land under `<dir>/<hostname>/timelapses/`. Same root-filesystem refusal as `record.dir` (**since v1.9.28**). |
 | `timelapse.name` | string[96] | `%Y%m%d/%H/%Y%m%dT%H%M%S` | — | live | strftime template, `.jpg` appended. |
 | `timelapse.interval_s` | int | `60` | 1..INT_MAX | live | Alias `timelapse.interval`. |
-| `timelapse.keep_days` | int | `7` | 0..3650 | live | `0` = keep forever. **since v1.9.28** clamped to 3650 (was 0..INT_MAX; a huge value overflowed the cutoff on 32-bit `time_t` and pruned everything). Files with a pre-2025 (pre-NTP) mtime are never age-pruned. |
+| `timelapse.keep_days` | int | `7` | 0..3650 | live | `0` = keep forever. **since v1.9.28** clamped to 3650 (was 0..INT_MAX; a huge value overflowed the cutoff on 32-bit `time_t` and pruned everything). Files with a pre-2025 (pre-NTP) mtime are never age-pruned. **Since v1.15.1** a camera that has not synced its clock yet prunes the shots of the current run by their age as long as no clock step is seen. |
 
 Pitfall: a `timelapse.channel` pointing at a stream whose `videoN.jpeg` is off
 (or that was boot-disabled) falls back rather than failing loudly.
@@ -1423,7 +1423,8 @@ the old constants.
     2026-10 on). An older hook answers `idle` with exit 1/2: one WARN,
     `reason = "hook"`, the LED is left alone. A white light enabled in
     `daynight.controls` makes the hook refuse (exit 3): `reason =
-    "white_light"`.
+    "white_light"`. That verdict holds until `daynight.enabled` goes 0 -> 1
+    (**since v1.15.1**; before, until a timps restart).
   - While idle-dark, a check (one click) runs when the reading without the LED
     stays below the bar for 30 s; nobody is watching.
   - To turn it off: POST `{"daynight":{"ir_idle_off":0}}`; the LED comes back

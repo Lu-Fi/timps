@@ -1764,7 +1764,8 @@ other numbers mean nothing at that point.
 
 | Cause | Evidence | Fix |
 | --- | --- | --- |
-| `record.min_free_mb` is unreachable | `record.min_free_mb=<N> unreachable (<F>MB free, <M>MB max) - not recording` (`<M>` = free space if every existing recording were deleted; it refuses rather than empty the archive), and `last_error` says the same. | Lower `record.min_free_mb`, or use a bigger volume. **This is deliberate:** the old behaviour deleted the whole archive and still missed the target. |
+| `record.min_free_mb` is unreachable | `record.min_free_mb=<N> unreachable (<F>MB free, <M>MB max) - not recording` (`<M>` = free space if every existing recording were deleted; it refuses rather than empty the archive), and `last_error` says the same. | Lower `record.min_free_mb`, or use a bigger volume. **This is deliberate:** the old behaviour deleted the whole archive and still missed the target. **Since v1.15.1** a following WARN `<n> other host dir(s) with records under <dir> (...)` names trees of an earlier hostname that this camera does not prune; delete them by hand. |
+| A recording cannot be deleted (**since v1.15.1**) | `prune: unlink <path>: <errno> - not recording` (LOGE, once a minute), `last_error` `prune unlink`. Read-only remount after a card error, or wrong permissions. Retried every 5 s. | Check the card (`dmesg`), remount or replace it. |
 | `record.mode = motion` but motion is off, **and no manual latch is set** | `motion_gate_enabled` in the status, `manual_off` absent. This is the config-driven path (`record.enabled = 1`), not the `{"record":{"active":1}}` one — a manual `active:1` latch bypasses mode and motion entirely (see below). | `motion.enabled = 1` as well. |
 | A manual stop latch is set | `manual_off` in the status. It **overrides the config**. | `POST /control {"record":{"active":1}}` or clear the latch. |
 | Unsafe path | `unsafe record.dir/name ('..' or absolute name), not recording` (LOGE) | `record.name` must be **relative** and must not contain `..`. It is a `strftime` pattern under `<record.dir>/<host>/records/`. |
@@ -1873,7 +1874,11 @@ build lacks `USE_FAAC` (see §6.1).
   the first pass; they no longer are.
   **since v1.15.1** the same applies to shots taken on thingino's build-time
   clock before the first NTP sync (see §5.1); until that sync a shot never
-  replaces an existing file of the same name, it gets a `-N` suffix.
+  replaces an existing file of the same name, it gets a `-N` suffix. On a
+  camera that never syncs, the shots of the current run are pruned by age
+  while no clock step is seen (since v1.15.1).
+- A failed shot write (full or read-only card) doubles the wait to the next
+  shot, up to 5 min, and resets on the next good shot (since v1.15.1).
 
 ### 5.5 Out-of-memory symptoms
 
