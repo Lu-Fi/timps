@@ -1566,10 +1566,11 @@ static void fcrop_recycle_now(void)
 /* Encode thread: the deferred window needs one Disable+Enable, also on a
  * kept framesource. Encoder stopped around it, as device-tested on T41 ch0
  * (10 cycles, open-tx-isp 95f86744); everywhere else keepalive avoids edges. */
-static void fcrop_az_cycle(vchan *vc, int receiving)
+static void fcrop_az_cycle(vchan *vc, int *receivingp)
 {
     int ch = vc->chn;
     unsigned b = 1u << ch;
+    int receiving = *receivingp;
     vc->az_cycle = 0;
     if (receiving) IMP_Encoder_StopRecvPic(ch);
     pthread_mutex_lock(&g_fs_mtx);
@@ -1585,6 +1586,9 @@ static void fcrop_az_cycle(vchan *vc, int receiving)
         vc->idr_req = 0;
         IMP_Encoder_RequestIDR(ch);
         hub_note_forced_idr(ch);
+    } else if (receiving) {
+        fs_unuse(ch);   /* the loop's !receiving path fs_use()s again */
+        *receivingp = 0;
     }
     if (rc == 0) {
         __atomic_and_fetch(&g_az_stale, ~b, __ATOMIC_RELAXED);
@@ -3905,7 +3909,7 @@ static void *video_thread(void *arg)
 #endif
     while (vc->run) {
 #ifdef FCROP_AUTOZOOM
-        if (vc->az_cycle) fcrop_az_cycle(vc, receiving);
+        if (vc->az_cycle) fcrop_az_cycle(vc, &receiving);
 #endif
         /* on-demand: encode while there are consumers. The hub subscriber
          * count is the truth source (level, not edge), so a racing stale
@@ -6252,7 +6256,7 @@ static int ing_start(const ms_config *cfg)
         vc->fps=v->fps;                          /* Fix 1: nominal frame interval */
         memset(&vc->pts, 0, sizeof vc->pts);     /* reset capture-pts sanitizer */
         vc->og=-1; vc->nbound=0;
-        vc->run=0; vc->active=0; vc->idr_req=0; vc->has_thr=0; vc->roi_dirty=0;
+        vc->run=0; vc->active=0; vc->idr_req=0; vc->az_cycle=0; vc->has_thr=0; vc->roi_dirty=0;
         vc->ave_valid=0; vc->ave_bitrate=-1.0;   /* Item-2: reset telemetry cache */
 
         /* optional per-stream JPEG encoder in the same group (videoN.jpeg);
