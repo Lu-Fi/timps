@@ -30,10 +30,10 @@ semantic versioning.
   value is re-applied after each switch; returning to the default writes the
   bin value back (#14).
 - RTSP on a link that keeps overflowing (weak Wi-Fi): recovery IDRs back off
-  from 1 s to 8 s while overflows repeat, and a client that lost frames skips
-  the rest of that GOP instead of sending P-frames it cannot decode. T10 SP1,
-  vendor libimp: ch0 ~11 -> ~23 fps in two A/B rounds; either half alone
-  gave 12-16 fps (Lu-Fi/openimp#1611).
+  from 1 s to 8 s per stream while overflows repeat, and a client that lost
+  frames skips the rest of that GOP instead of sending P-frames it cannot
+  decode (Lu-Fi/openimp#1611). Other consumers of the same stream, WebRTC
+  PLIs included, then wait up to one GOP for their keyframe.
 
 ## [1.15.0] - 2026-12-15
 

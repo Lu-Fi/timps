@@ -751,10 +751,11 @@ static void stream_mp4(hconn *c, int chn)
                      * pops them, so a keyframe might otherwise never arrive at
                      * the head and the stream would hang forever (the v1 bug).
                      * Guarantee progress by asking the encoder for a fresh IDR,
-                     * rate-limited to once per second so a chronically weak
-                     * client cannot spam global IDR requests and spike the
-                     * shared encoder for every other subscriber. Recovery is
-                     * then bounded to ~1s + one IDR latency, never unbounded. */
+                     * rate-limited per stream (1 s, backing off to 8 s while
+                     * overflows repeat) so a chronically weak client cannot
+                     * spam global IDR requests and spike the shared encoder
+                     * for every other subscriber. Recovery is bounded by that
+                     * interval or the next natural keyframe, never unbounded. */
                     int64_t now = ms_now_us();
                     if (now - drop_idr_us > 1000000) {
                         LOGD(MOD,"mp4 chn=%d: overflow backlog - freezing "

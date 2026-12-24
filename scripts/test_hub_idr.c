@@ -45,7 +45,11 @@ static void ck_eq(long got, long want, const char *what)
 }
 
 static int g_idr[MS_MAX_VSTREAM];
-static void idr_cb(int src) { if ((unsigned)src < MS_MAX_VSTREAM) g_idr[src]++; }
+static int64_t g_idr_t[MS_MAX_VSTREAM];
+static void idr_cb(int src)
+{
+    if ((unsigned)src < MS_MAX_VSTREAM) { g_idr[src]++; g_idr_t[src] = ms_now_us(); }
+}
 
 /* a publish the hub will accept: no subscribers needed, the per-frame
  * bookkeeping (and hub_tick) runs before the subscriber snapshot */
@@ -54,6 +58,13 @@ static void publish(int src, int keyframe)
     static const uint8_t au[8] = { 0,0,0,1, 0x65, 0x11, 0x22, 0x33 };
     hub_publish(src, au, sizeof au, ms_now_us(), keyframe,
                 MS_MEDIA_VIDEO, ms_now_us());
+}
+
+/* end any recovery backoff and pending request left by an earlier case */
+static void settle(void)
+{
+    usleep(HUB_IDR_STORM_US + HUB_IDR_RECOVERY_MAX_US + 20000);
+    for (int i = 0; i < MS_MAX_VSTREAM; i++) publish(i, 1);
 }
 
 /* A drop burst asks for recovery once per still-queued packet of the headless
@@ -101,7 +112,7 @@ static void t_cancel_is_per_stream(void)
 {
     const int a = 0, b = 1;
     cur = "cancellation is per stream";
-    usleep(HUB_IDR_RECOVERY_MIN_US * 2);   /* clear both streams' rate limits */
+    settle();
     int base_a = g_idr[a], base_b = g_idr[b];
     ck_eq(hub_request_idr_recovery(b), 1, "stream b requests recovery");
     ck_eq(hub_request_idr_recovery(b), 0, "and coalesces the next one");
@@ -187,7 +198,7 @@ static void t_warmup_flood_bounded(void)
 {
     const int src = 1;
     cur = "cold hub: a warm-up flood is bounded";
-    usleep(HUB_IDR_RECOVERY_MIN_US * 2);
+    settle();
     hub_set_video_params(src, MS_VC_H264, 640, 480, 15);
     int base = g_idr[src];
     for (int i = 0; i < 10; i++) hub_request_idr_warmup(src);
@@ -291,6 +302,31 @@ static void t_recovery_backoff(void)
     ck_eq(hub_request_idr_recovery(src), 1, "and the base interval applies again");
 }
 
+/* A steady overflow: every request after the first coalesces and is issued by
+ * hub_tick(). Those grants must drive the backoff too (review 2026-12-24). */
+static void t_recovery_backoff_tick(void)
+{
+    const int src = 0;
+    cur = "recovery backoff via hub_tick";
+    settle();
+    int base = g_idr[src];
+    int64_t t0 = ms_now_us(), prev = 0, gap = 0;
+    int seen = base;
+    while (ms_now_us() - t0 < 1000000) {
+        hub_request_idr_recovery(src);
+        publish(src, 0);
+        if (g_idr[src] != seen) {
+            if (prev) gap = g_idr_t[src] - prev;
+            prev = g_idr_t[src];
+            seen = g_idr[src];
+        }
+        usleep(5000);
+    }
+    int n = g_idr[src] - base;
+    ck_eq(n >= 5 && n <= 8, 1, "a 1 s storm forces 5..8 IDRs, not one per base interval");
+    ck_eq(gap >= HUB_IDR_RECOVERY_MAX_US - 10000, 1, "the interval reaches the maximum");
+}
+
 int main(void)
 {
     printf("hub shared IDR clock\n\n");
@@ -308,6 +344,7 @@ int main(void)
     t_encoder_start_one_idr();
     t_stalled_consumer_counted();
     t_recovery_backoff();
+    t_recovery_backoff_tick();
 
     printf("\n%d/%d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;

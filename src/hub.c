@@ -24,18 +24,23 @@ static int64_t          g_key_us[MS_MAX_VSTREAM];       /* last keyframe publish
 
 /* 1 = issue now; else the request is coalesced until last+min_us (the
  * earliest of all pending deadlines wins), never dropped - see hub_tick */
-static int idr_gate(int src, int64_t min_us)
+static int idr_gate_locked(int src, int64_t now, int64_t min_us)
 {
-    int64_t now = ms_now_us();
-    int go;
-    pthread_mutex_lock(&g_idr_lock);
-    go = !g_idr_last_us[src] || now - g_idr_last_us[src] >= min_us;
+    int go = !g_idr_last_us[src] || now - g_idr_last_us[src] >= min_us;
     if (go) { g_idr_last_us[src] = now; g_idr_pending[src] = 0; }
     else {
         int64_t due = g_idr_last_us[src] + min_us;
         if (!g_idr_pending[src] || due < g_idr_due_us[src]) g_idr_due_us[src] = due;
         g_idr_pending[src] = 1;
     }
+    return go;
+}
+
+static int idr_gate(int src, int64_t min_us)
+{
+    int64_t now = ms_now_us();
+    pthread_mutex_lock(&g_idr_lock);
+    int go = idr_gate_locked(src, now, min_us);
     pthread_mutex_unlock(&g_idr_lock);
     return go;
 }
@@ -92,11 +97,31 @@ void hub_request_idr_warmup(int src)
 
 /* recovery backoff (#1611): an IDR is the largest frame, so on a link that
  * keeps overflowing each forced one causes the next overflow. Every recovery
- * IDR granted within HUB_IDR_STORM_US of the previous one doubles the interval
- * up to HUB_IDR_RECOVERY_MAX_US; beyond the GOP length the natural keyframe
- * comes first and cancels the request. A quiet HUB_IDR_STORM_US resets it. */
+ * IDR granted within HUB_IDR_STORM_US + interval of the previous one doubles
+ * the interval up to HUB_IDR_RECOVERY_MAX_US; beyond the GOP length the
+ * natural keyframe comes first and cancels the request. Grants issued later by
+ * hub_tick() count too: under a steady overflow nearly all of them come from
+ * there. All g_rec_* are under g_idr_lock. */
 static int64_t g_rec_last_us[MS_MAX_VSTREAM];
 static int64_t g_rec_iv_us[MS_MAX_VSTREAM];
+static int     g_rec_pending[MS_MAX_VSTREAM];
+
+static int64_t rec_iv(int src, int64_t now)
+{
+    int64_t iv = g_rec_iv_us[src];
+    if (!iv || now - g_rec_last_us[src] >= HUB_IDR_STORM_US + iv)
+        iv = HUB_IDR_RECOVERY_MIN_US;
+    return iv;
+}
+
+static void rec_granted(int src, int64_t now)
+{
+    int64_t iv = rec_iv(src, now);
+    int storm = g_rec_last_us[src] && now - g_rec_last_us[src] < HUB_IDR_STORM_US + iv;
+    g_rec_iv_us[src] = storm && iv < HUB_IDR_RECOVERY_MAX_US ? iv * 2 : iv;
+    g_rec_last_us[src] = now;
+    g_rec_pending[src] = 0;
+}
 
 int hub_request_idr_recovery(int src)
 {
@@ -107,18 +132,11 @@ int hub_request_idr_recovery(int src)
     if (g_idr_pending[src]) return 0;
     int64_t now = ms_now_us();
     pthread_mutex_lock(&g_idr_lock);
-    int64_t iv = g_rec_iv_us[src];
-    if (!iv || now - g_rec_last_us[src] >= HUB_IDR_STORM_US + iv) iv = HUB_IDR_RECOVERY_MIN_US;
+    int go = idr_gate_locked(src, now, rec_iv(src, now));
+    if (go) rec_granted(src, now);
+    else g_rec_pending[src] = 1;
     pthread_mutex_unlock(&g_idr_lock);
-    int go = idr_gate(src, iv);
-    if (go) {
-        pthread_mutex_lock(&g_idr_lock);
-        int storm = g_rec_last_us[src] && now - g_rec_last_us[src] < HUB_IDR_STORM_US + iv;
-        g_rec_iv_us[src] = storm && iv < HUB_IDR_RECOVERY_MAX_US ? iv * 2 : iv;
-        g_rec_last_us[src] = now;
-        pthread_mutex_unlock(&g_idr_lock);
-        if (g_idr_cb) g_idr_cb(src);
-    }
+    if (go && g_idr_cb) g_idr_cb(src);
     return go;
 }
 
@@ -132,6 +150,7 @@ static void hub_note_keyframe(int src, int64_t now)
     pthread_mutex_lock(&g_idr_lock);
     g_key_us[src] = now;
     g_idr_pending[src] = 0;
+    g_rec_pending[src] = 0;
     pthread_mutex_unlock(&g_idr_lock);
 }
 
@@ -224,6 +243,7 @@ static void hub_tick(int src, int64_t now)
         pthread_mutex_lock(&g_idr_lock);
         if (g_idr_pending[src] && now >= g_idr_due_us[src]) {
             g_idr_pending[src] = 0; g_idr_last_us[src] = now; go = 1;
+            if (g_rec_pending[src]) rec_granted(src, now);
         }
         pthread_mutex_unlock(&g_idr_lock);
         if (go && g_idr_cb) g_idr_cb(src);

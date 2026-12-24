@@ -740,8 +740,16 @@ What `queue_drops` means, unchanged in v1.9.19:
   requests inside their own 1 s window; on v1.9.19 a P-frame lost within a
   second of the previous request stayed unhealed until the next natural
   keyframe (2–3 s at `gop=50`).
+- **since v1.15.1** the recovery interval backs off while overflows repeat:
+  each recovery IDR issued within 5 s + the interval of the previous one
+  doubles it, 1 s -> 2 -> 4 -> 8 s (`HUB_IDR_RECOVERY_MAX_US`); a quiet 5 s +
+  interval resets it to 1 s. With the default `gop=50` the natural keyframe
+  (2-3 s) then comes first. The state is per stream, so one viewer on a weak
+  link also delays the forced keyframe for the others, WebRTC PLIs included,
+  by up to one GOP. An RTSP client that lost frames skips the rest of that GOP
+  instead of sending P-frames it cannot decode (Lu-Fi/openimp#1611).
 - **There is no config key for any of this.** The recovery interval
-  (`HUB_IDR_RECOVERY_MIN_US`, 1 s) and the summary interval
+  (`HUB_IDR_RECOVERY_MIN_US`, 1 s, backing off to 8 s) and the summary interval
   (`HUB_DROP_REPORT_US`, 60 s) are compile-time constants in `src/hub.h`, and
   deliberately so. `http.adaptive_drop` is the only related runtime knob, and
   it governs the fMP4 path only.
@@ -786,9 +794,9 @@ Three separate mechanisms, all real:
    fMP4 `GET` skips its start IDR when a keyframe already reached its queue
    (Lu-Fi/openimp#874: the first fMP4 client got I,I,I). So a
    client reconnecting in a loop, or a monitor hammering `DESCRIBE`, can no
-   longer turn every frame into a keyframe. A single slow consumer heals exactly as fast as
-   on v1.9.18; what changes is the multi-consumer case, which is where the
-   storm was.
+   longer turn every frame into a keyframe. A single slow consumer healed
+   exactly as fast as on v1.9.18 up to v1.15.0; **since v1.15.1** the interval
+   backs off up to 8 s while overflows repeat (§2.3).
 
 Also: `videoN.min_qp (a) > max_qp (b) - programming b..a` — timps swaps them
 rather than refusing. And `Encoder_SetChnQpBounds N (a..b) failed - using SDK

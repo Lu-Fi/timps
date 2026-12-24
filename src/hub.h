@@ -130,7 +130,9 @@ void        hub_request_idr_since(int src, int64_t since_us);
  * a GOP-length interval would have made recovery two to three times slower
  * than it is today for the common single-consumer case, which is a regression
  * the fleet would feel. No config key - recovery latency is not something an
- * operator should have to tune. */
+ * operator should have to tune. While overflows repeat the interval doubles up
+ * to HUB_IDR_RECOVERY_MAX_US; a quiet HUB_IDR_STORM_US + interval resets it
+ * (#1611, hub.c). */
 #ifndef HUB_IDR_RECOVERY_MIN_US
 #define HUB_IDR_RECOVERY_MIN_US (1000000LL)
 #endif
