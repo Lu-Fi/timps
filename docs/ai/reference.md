@@ -1019,7 +1019,10 @@ State plainly:
   `[a-zA-Z0-9]`) they cannot derive the key or forge an offer. A hand-set key
   may be as short as 8 characters; the room hash is one unsalted SHA-256 of
   `"raptor:" + key` (raptor's wire format), so a short or guessable key can
-  be searched offline by a tracker operator.
+  be searched offline by a tracker operator. The tracker also relays the ICE
+  password, and DTLS runs without HelloVerifyRequest, so a tracker operator
+  can point a session's DTLS server flight at another address for up to 30 s
+  per answered offer (no media follows: the fingerprint check fails).
 - No TURN: a symmetric NAT (some mobile networks, CGNAT) can prevent the
   direct path; nothing relays media.
 - Audio is PCMU from `audio.codec2 = pcmu` (the WebRTC default), no libopus

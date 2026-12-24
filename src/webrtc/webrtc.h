@@ -6,7 +6,7 @@
  * (or Opus in a USE_STREAM_OPUS build), the audio source bundled alongside
  * it - through the rtsp/rtp.c packetizer and srtp.c.
  * Deliberately NOT here: AAC audio (an offer's audio m-section is answered
- * with port 0 instead), NACK/retransmission, FEC, simulcast, congestion
+ * with port 0 instead), FEC, simulcast, congestion
  * control, H265, IPv6, RTP header extensions.
  * Only compiled with USE_WEBRTC.
  */
