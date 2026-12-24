@@ -543,8 +543,12 @@ authenticated within **15 s** is closed too (a player that prompts the user
 for the password has 15 s from connect), each failed Basic/Digest attempt
 (RTSP and HTTP) waits 500 ms before its `401`, and once half the slots are
 taken one peer may hold only 3 (RTSP) / 4 (HTTP) unauthenticated connections
-older than 1 s; with every slot taken the oldest such connection is closed so
-the next client's retry gets in.
+older than 1 s (**since v1.15.1** also at most 6 / 8 of any age); with every
+slot taken the oldest such connection is closed so the next client's retry
+gets in. **Since v1.15.1** a wrong `?token=` / `X-Timps-Token` is treated like
+a wrong password (500 ms, counted in the failed-login report); up to v1.15.0
+it got its `401` at once and without a log line. A browser tab still holding
+the per-boot token of an earlier timpsd run is counted the same way.
 
 ### The empty-credentials case (important for security questions)
 
@@ -773,7 +777,9 @@ Response body (same shape whatever the status):
   re-read the state with `GET /control`.
 
 **Request size limits.** The request line and headers must fit one
-**4096-byte** connection buffer; **since v1.10.1** the body may be up to
+**4096-byte** connection buffer (**since v1.15.1** a larger head gets
+`431 Request Header Fields Too Large`; before, it was served truncated, and a
+head ending in bare `\n\n` waited out the 5 s deadline); **since v1.10.1** the body may be up to
 **8192 bytes** regardless of them (before: 4096 minus the header bytes,
 roughly 3.5 KB, less with big cookies). A larger declared
 `Content-Length` is refused with **`413 Payload Too Large` / `body too large`**
