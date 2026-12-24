@@ -178,6 +178,11 @@ void log_printf(int level, const char *module, const char *fmt, ...)
     va_list ap; va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
+    /* peer-supplied text (Host, paths) must not carry terminal escapes into
+     * a log viewer; newline and tab stay */
+    for (char *q = msg; *q; q++)
+        if (((unsigned char)*q < 0x20 && *q != '\n' && *q != '\t') || *q == 0x7f)
+            *q = '?';
 
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);

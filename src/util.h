@@ -261,7 +261,8 @@ typedef struct {
     { PTHREAD_MUTEX_INITIALIZER, (slots), (int)(sizeof(slots)/sizeof((slots)[0])) }
 /* Record fd for ip and return its handle (> 0). With cap > 0 returns 0
  * (refused) when ip already holds cap such connections older than 1 s - a
- * client's parallel burst authenticates long before that. put() MUST come
+ * client's parallel burst authenticates long before that - or 2*cap
+ * connections of any age. put() MUST come
  * before the owner close()s fd. */
 int  ms_peercap_take(ms_peercap *p, uint32_t ip, int fd, int cap);
 void ms_peercap_put(ms_peercap *p, int handle);

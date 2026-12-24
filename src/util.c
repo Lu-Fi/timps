@@ -271,13 +271,17 @@ int ms_peercap_take(ms_peercap *p, uint32_t ip, int fd, int cap)
 {
     int64_t now = ms_now_us();
     if (!now) now = 1;
-    int fr = -1, stale = 0, rc;
+    int fr = -1, stale = 0, all = 0, rc;
     pthread_mutex_lock(&p->lock);
     for (int i = 0; i < p->n; i++) {
         if (!p->s[i].t0) { if (fr < 0) fr = i; continue; }
-        if (p->s[i].ip == ip && now - p->s[i].t0 >= 1000000) stale++;
+        if (p->s[i].ip != ip) continue;
+        all++;
+        if (now - p->s[i].t0 >= 1000000) stale++;
     }
-    if (cap > 0 && stale >= cap) rc = 0;
+    /* young connections count too, at twice the cap: a peer that closes each
+     * connection before it is 1 s old would otherwise never be counted */
+    if (cap > 0 && (stale >= cap || all >= 2 * cap)) rc = 0;
     else if (fr < 0) rc = p->n + 1;   /* full: cannot happen, fail open */
     else {
         p->s[fr].ip = ip; p->s[fr].fd = fd; p->s[fr].ev = 0; p->s[fr].t0 = now;

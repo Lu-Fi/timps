@@ -2,8 +2,11 @@
  * the Origin/Host comparison (src/auth.c). Build/run: make test-http-host */
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <stdlib.h>
 #include "auth.h"
 #include "util.h"
+#include "log.h"
 
 static int failures, checks;
 
@@ -111,8 +114,59 @@ static void t_qparam(void)
     CK(qv("/webrtc/whep?chn=x&token=t", "token", "t"), "last parameter");
 }
 
+/* header lookups stop at the blank line: body bytes are not headers */
+static void t_head_bound(void)
+{
+    char v[64];
+    CK(!auth_hdr_get("POST /control HTTP/1.1\r\nHost: a\r\n\r\nx=1\r\nAuthorization: Basic Zm9v\r\n",
+                     "Authorization", v, sizeof v), "CRLF head, header in the body");
+    CK(!auth_hdr_get("POST /control HTTP/1.0\nHost: a\n\nAuthorization: Basic Zm9v\n",
+                     "Authorization", v, sizeof v), "LF head, header in the body");
+    CK(auth_hdr_get("GET / HTTP/1.1\r\nX-Timps-Token:  tok\r\n\r\n", "X-Timps-Token", v, sizeof v)
+       && !strcmp(v, "tok"), "header in the head");
+}
+
+/* a peer's young connections count at twice the cap */
+static void t_peercap(void)
+{
+    ms_peer_slot sl[16];
+    memset(sl, 0, sizeof sl);
+    ms_peercap pc = MS_PEERCAP_INIT(sl);
+    uint32_t a = 1, b = 2;
+    int hs[16], i;
+    for (i = 0; i < 8; i++) { hs[i] = ms_peercap_take(&pc, a, 100 + i, 4); CK(hs[i] > 0, "take %d", i); }
+    CK(ms_peercap_take(&pc, a, 120, 4) == 0, "9th young connection refused");
+    CK(ms_peercap_take(&pc, b, 121, 4) > 0, "other peer unaffected");
+    ms_peercap_put(&pc, hs[0]);
+    CK(ms_peercap_take(&pc, a, 122, 4) > 0, "slot freed");
+    CK(ms_peercap_take(&pc, a, 123, 0) > 0, "cap 0 = unlimited");
+}
+
+/* control bytes from a peer do not reach the log line */
+static void t_log_sanitize(void)
+{
+    char tmp[] = "/tmp/timps-logtest-XXXXXX";
+    int fd = mkstemp(tmp);
+    char out[256];
+    CK(fd >= 0, "mkstemp");
+    if (fd < 0) return;
+    fflush(stderr);
+    int save = dup(2);
+    dup2(fd, 2);
+    log_printf(LOG_WARN, "T", "Host \"a\x1b[31mb\x07" "c\" x");
+    fflush(stderr);
+    dup2(save, 2);
+    close(save);
+    ssize_t n = pread(fd, out, sizeof out - 1, 0);
+    out[n > 0 ? n : 0] = 0;
+    close(fd);
+    unlink(tmp);
+    CK(n > 0, "got output"); CK(!strchr(out, 0x1b) && !strchr(out, 0x07) && strstr(out, "a?[31mb?c"), "escape and BEL replaced: %s", out);
+}
+
 int main(void)
 {
+    t_head_bound(); t_peercap(); t_log_sanitize();
     t_qparam();
     t_literals(); t_names(); t_allowed(); t_header_scope(); t_origin();
     printf("http host policy: %d/%d passed\n", checks - failures, checks);
