@@ -37,3 +37,8 @@ docs/camera-fleet.md
 private/
 _site/
 _docs/
+
+# local-only: agent settings and camera pictures
+.claude/
+dev_notes/*.jpg
+dev_notes/*.png
