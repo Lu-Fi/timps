@@ -145,8 +145,8 @@ PLATFORM_CFLAGS += -DFQ_MAX_BYTES=1048576   # P-08: see T21 note above
 else ifeq ($(PLATFORM),T10)
 IMP_INC ?= $(INC_ROOT)/T20/3.12.0/zh
 PLATFORM_CFLAGS += -DFQ_MAX_BYTES=1048576   # P-08: see T21 note above
-else
-IMP_INC ?= $(INC_ROOT)/T31/1.1.6/en
+else ifeq ($(origin IMP_INC),undefined)
+$(error unknown PLATFORM '$(PLATFORM)' (T10 T20 T21 T23 T30 T31 T32 T33 T40 T41 C100); it would silently use the T31 headers)
 endif
 
 CC  := $(CROSS_COMPILE)gcc
