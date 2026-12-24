@@ -1154,7 +1154,7 @@ Every key is `F_CTRL` and the running recorder reads them **live** — no restar
 | `record.segment_s` | int | `60` | 0..86400 | live | `0` = single file, no rotation. Alias `record.segment`. |
 | `record.pre_roll_s` | int | `3` | 0..60 | live | Motion mode: buffered seconds kept before the trigger. Alias `record.pre_roll`. |
 | `record.post_roll_s` | int | `10` | **1..300** | live | Alias `record.post_roll`. **Floor is 1, not 0, deliberately:** motion-triggered recording gates on `last_ms < post_roll_s*1000`, which at 0 is never true even for the triggering event, so `mode=motion` would record nothing at all with `enabled:true` and no warning. |
-| `record.min_free_mb` | int | `200` | 0..1048576 | live | Delete oldest segments until at least this much is free. |
+| `record.min_free_mb` | int | `200` | 0..1048576 | live | Delete oldest segments until at least this much is free. Only files under `<record.dir>/<hostname>/records` are deleted; **since v1.15.1** directories left empty are removed on the next prune walk. |
 | `record.audio` | bool | `1` | — | live | Mux audio into the recording when available. |
 
 Non-config commands on the same section (not persisted):

@@ -47,6 +47,9 @@ semantic versioning.
   hands out nothing; the piggyback encoders (masked) are used instead.
 - `daynight.mode = schedule` switched by the firmware build time before the
   first NTP sync. It now waits for `/run/sync_success` or a clock step.
+- Recording: directories emptied by `record.min_free_mb` pruning are removed
+  on the next prune walk. Before, the default name left 24 empty directories
+  a day, and every walk got slower with the camera's age.
 
 ### Changed
 

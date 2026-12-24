@@ -10,6 +10,9 @@
  * Built and run by `make test-record-ring`.
  */
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include <stdint.h>
 #include "frame.h"
 
@@ -17,6 +20,7 @@ extern void    rec_ring_push_test(ms_pkt *p, int64_t pre_us);
 extern void    rec_ring_clear_test(void);
 extern int64_t rec_ring_start_test(void);
 extern int     rec_ring_count_test(void);
+extern void    rec_collect_oldest_test(const char *base, int *n, long long *bytes);
 
 static int g_fail;
 
@@ -67,6 +71,37 @@ static void run(const char *what, int gop, int frames, int64_t pre_us)
                (newest - start) / 1e6, rec_ring_count_test());
 }
 
+/* emptied hour dirs are removed by the prune walk; the top dir and dirs
+ * that still hold files stay (review 2026-12-24) */
+static void empty_dirs(void)
+{
+    char base[] = "/tmp/timps-test-prune-XXXXXX", p[256];
+    if (!mkdtemp(base)) { printf("FAIL mkdtemp\n"); g_fail++; return; }
+    snprintf(p, sizeof p, "%s/20261224", base);       mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/20261224/01", base);    mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/20261224/02", base);    mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/20261224/02/a.mp4", base);
+    FILE *f = fopen(p, "w"); if (f) { fputs("x", f); fclose(f); }
+    int n; long long b;
+    rec_collect_oldest_test(base, &n, &b);
+    struct stat st;
+    snprintf(p, sizeof p, "%s/20261224/01", base);
+    int gone = stat(p, &st) != 0;
+    snprintf(p, sizeof p, "%s/20261224/02", base);
+    int kept = stat(p, &st) == 0;
+    int top = stat(base, &st) == 0;
+    if (n != 1 || !gone || !kept || !top) {
+        printf("FAIL empty dirs: n=%d empty-gone=%d full-kept=%d top-kept=%d\n", n, gone, kept, top);
+        g_fail++;
+    } else printf("ok   empty hour dir removed by the prune walk\n");
+    snprintf(p, sizeof p, "%s/20261224/02/a.mp4", base); unlink(p);
+    rec_collect_oldest_test(base, &n, &b);              /* 02, then 20261224 next walk */
+    rec_collect_oldest_test(base, &n, &b);
+    snprintf(p, sizeof p, "%s/20261224", base);
+    if (stat(p, &st) == 0) { printf("FAIL emptied day dir kept\n"); g_fail++; }
+    rmdir(base);
+}
+
 int main(void)
 {
     run("gop=50 pre=3s, just past a keyframe", 50, 101, 3000000);
@@ -76,6 +111,7 @@ int main(void)
     run("gop=50 pre=1s", 50, 170, 1000000);
     rec_ring_clear_test();
     clip_cap();
+    empty_dirs();
     if (g_fail) { fprintf(stderr, "FAILED\n"); return 1; }
     printf("all record pre-roll ring tests passed\n");
     return 0;

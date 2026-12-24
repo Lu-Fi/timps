@@ -226,15 +226,29 @@ static void collect_oldest(const char *base, prune_cand *c, int *n, int depth,
     if (depth>8) return;
     DIR *d=opendir(base); if(!d) return;
     struct dirent *e;
+    int entries=0;
     while ((e=readdir(d))){
         if (!strcmp(e->d_name,".")||!strcmp(e->d_name,"..")) continue;
+        entries++;
         char p[336]; snprintf(p,sizeof p,"%s/%s",base,e->d_name);
         struct stat s; if (lstat(p,&s)!=0) continue;
         if (S_ISDIR(s.st_mode))       collect_oldest(p,c,n,depth+1,bytes);
         else if (S_ISREG(s.st_mode)){ cand_add(c,n,p,s.st_mtime); *bytes+=s.st_size; }
     }
     closedir(d);
+    /* pruned hour/day dirs would pile up (24 a day) and slow every walk;
+     * runs on rec_thread before seg_open's mkdir, so no live dir is empty */
+    if (depth>0 && !entries) rmdir(base);
 }
+
+#ifdef REC_RING_TEST
+void rec_collect_oldest_test(const char *base, int *n, long long *bytes)
+{
+    static prune_cand c[PRUNE_BATCH];
+    *n = 0; *bytes = 0;
+    collect_oldest(base, c, n, 0, bytes);
+}
+#endif
 
 /* delete oldest segment files until at least min_free_mb is available.
  * min_free_mb comes from the caller's under-lock record snapshot (F-02), not a
