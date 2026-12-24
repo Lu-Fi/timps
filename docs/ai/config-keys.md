@@ -174,8 +174,10 @@ Notes on the POST surface:
   (**since v1.13.0**) is applied live and never written.
 * At most **48** changed keys persist per request (`CTRL_MAX_CHG`). Beyond that
   the value is live but unsaved and the reply's `not_persisted` counter says so.
-  A failed config write (read-only or full flash) is counted there too, and the
-  next POST, even of the same value, retries it.
+  A failed config write (read-only or full flash) is counted there too. **Since
+  v1.15.1** the next POST of the same value retries a failed or still pending
+  write, and writes a value set earlier with `"persist":false`; up to v1.15.0
+  an unchanged value was skipped even when the file did not hold it.
 * The reply reports `accepted`, `changed`, `rejected`, `not_persisted`,
   `pending`, `errors` (per-key codes, only when non-empty, see
   [`error-codes.md`](error-codes.md)), `unsupported` (keys this SoC lacks),
@@ -183,7 +185,9 @@ Notes on the POST surface:
   pipeline: `video*`/`sensor.*` graded per request, plus — **since v1.9.20** — every restart-only `audio.*`/`osd.*` global; on v1.9.19 only
   `video*`/`sensor.*` were ever listed), `applied` (effective, post-clamp values) and
   `ignored` (field names inside a known section that this build did not apply).
-* `null`, `undefined` and (for non-string fields) `""` are rejected. An empty
+* `null`, `undefined` and (for non-string fields) `""` are rejected, and
+  **since v1.15.1** a numeric field whose value is not a number in full
+  (`true`, `"abc"`, `"3M"`; error 101). `"12.0"` still counts as 12. An empty
   string on a **string** field means "clear this".
 * Non-config commands that ride the same endpoint and are **not** persisted:
   `{"record":{"active":1|0}}`, `{"record":{"clip":"/path.mp4","seconds":6}}`,
@@ -207,7 +211,12 @@ the 3 s window of §1.4; never with `"persist":false`) — but it is a
 * Later duplicate lines of a replaced key are dropped.
 * A line spelled with a legacy **alias** is matched by canonical name and
   replaced in place (so the file does not accumulate a stale alias line next to
-  the new canonical one).
+  the new canonical one). Up to v1.15.0 this held only for section keys, not
+  for `videoN.*`, `osd<S>.<N>.*`, `privacy<S>.<N>.*` and `roi<S>.<N>.*`, where
+  a later alias line reverted the POSTed value at the next start.
+* **Since v1.15.1** a line with a NUL byte or longer than 510 characters is
+  copied through whole and not parsed (as the loader does); before, it could
+  glue onto or eat the next line.
 * **An inline `# comment` on a rewritten key's line is lost**, because the whole
   line is regenerated as `key = value`. Comments on their own lines survive.
 * Values are re-quoted when needed (empty, or containing space, `#`, `"`, `'`,

@@ -547,8 +547,8 @@ void config_defaults(ms_config *c)
     c->daynight.heartbeat_s=14400;
     c->daynight.heartbeat_max_s=64800;
     /* 2000 ms, not the old 500: the exposure index needs the /proc scrape on
-     * every decision tick (the integration time has no IMP API), and no
-     * confirmation window in the automaton is shorter than 8 s. This is still
+     * every decision tick (GetExpr decides only where the scrape lacks a
+     * maximum), and no confirmation window in the automaton is shorter than 8 s. This is still
      * well under half the scrape rate the pre-2026-07-31 code ran at. */
     c->daynight.interval_ms=2000;
     copystr(c->daynight.switch_cmd,"daynight",sizeof c->daynight.switch_cmd);

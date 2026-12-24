@@ -1411,8 +1411,8 @@ int control_apply_json(const char *json, ctrl_result *res)
         }
     }
 
-    /* sensor: {"sensor":{"model":"gc2053","fps":25,...}} -> sensor.*
-     * (persist-only, applied at the next ISP init) */
+    /* sensor: {"sensor":{"fps":25,"width":..,...}} -> sensor.* (fps live,
+     * the rest at the next ISP init; model/i2c_addr are file-only) */
     sb = find_obj(jb, je, "sensor", &se);
     if (sb){
         int nsen; const cfg_field *sen_tbl = cfg_fields_sensor(&nsen);
