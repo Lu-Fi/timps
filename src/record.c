@@ -250,6 +250,29 @@ void rec_collect_oldest_test(const char *base, int *n, long long *bytes)
 }
 #endif
 
+/* a renamed camera (or one sharing the volume) leaves records that no prune
+ * under the current hostname can reach; name them so the refusal has a cause */
+static void log_other_hosts(const char *dir, const char *host)
+{
+    DIR *d=opendir(dir); if(!d) return;
+    struct dirent *e;
+    char list[128]=""; size_t l=0; int n=0;
+    while ((e=readdir(d))){
+        if (e->d_name[0]=='.' || !strcmp(e->d_name,host)) continue;
+        char p[400]; struct stat s;
+        snprintf(p,sizeof p,"%s/%s/records",dir,e->d_name);
+        if (stat(p,&s)!=0 || !S_ISDIR(s.st_mode)) continue;
+        if (l+strlen(e->d_name)+2<sizeof list)
+            l+=snprintf(list+l,sizeof list-l,"%s%s",n?", ":"",e->d_name);
+        n++;
+    }
+    closedir(d);
+    if (n)
+        LOGW(MOD,"%d other host dir(s) with records under %s (%s): not pruned "
+                 "from here, delete them by hand if they are stale",
+             n,dir,list);
+}
+
 /* delete oldest segment files until at least min_free_mb is available.
  * min_free_mb comes from the caller's under-lock record snapshot (F-02), not a
  * lock-free g_rc->record read. Returns 0 if the caller may proceed to record
@@ -316,6 +339,7 @@ static int prune_free(int min_free_mb)
                     LOGW(MOD,"record.min_free_mb=%d unreachable (%lldMB free, "
                              "%lldMB max) - not recording",
                          min_free_mb,fm,max_recoverable);
+                    log_other_hosts(dir,host);
                     warned=1;
                 }
                 /* Surface the refusal the same way a write failure would
