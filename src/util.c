@@ -604,6 +604,15 @@ void ms_presync_note(const char *path)
     pthread_mutex_unlock(&g_ps_lock);
 }
 
+int ms_clock_synced(void)
+{
+    ms_presync_check();
+    pthread_mutex_lock(&g_ps_lock);
+    int r = g_ps_state == 2;
+    pthread_mutex_unlock(&g_ps_lock);
+    return r;
+}
+
 int ms_presync_recent(time_t mtime)
 {
     pthread_mutex_lock(&g_ps_lock);

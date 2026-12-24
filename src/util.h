@@ -323,6 +323,8 @@ int ms_path_unsafe(const char *dir, const char *name);
 void ms_presync_note(const char *path);
 void ms_presync_check(void);
 int  ms_presync_recent(time_t mtime);
+/* 1 once /run/sync_success exists or a clock step was seen */
+int  ms_clock_synced(void);
 
 /* 1 if dir (or, while it does not exist yet, its nearest existing ancestor)
  * is on the root filesystem - e.g. an SD mount point with no card in it.

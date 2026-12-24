@@ -45,6 +45,8 @@ semantic versioning.
   default) has no OSD and served unmasked `/snapshot.jpg`, MJPEG and
   `jpeg.snapshot_path` pictures. While a privacy region is enabled it now
   hands out nothing; the piggyback encoders (masked) are used instead.
+- `daynight.mode = schedule` switched by the firmware build time before the
+  first NTP sync. It now waits for `/run/sync_success` or a clock step.
 
 ### Changed
 
