@@ -983,7 +983,8 @@ Known limits to state plainly:
   (default `webrtc.port + 3`). `webrtc.port = 0` = one ephemeral port per
   session.
 - Access rules are `/control`'s (localhost / token / Basic-Digest).
-- Status codes the endpoint gives: `404` = not built, `503` =
+- Status codes the endpoint gives: `404` = not built, or built and enabled
+  but no DTLS certificate could be loaded (body `disabled`), `503` =
   `webrtc.enabled=0` or all slots taken, `426` = plaintext POST on a
   TLS-capable port with `webrtc.enabled=1`, `405` = wrong method.
 
@@ -1014,7 +1015,11 @@ State plainly:
   feature is on.
 - The trackers are third-party servers: they see the camera's public IP, the
   room hash and the SDP (local and public IPs). The STUN server (default
-  Google) sees the public IP. They cannot derive the key or forge an offer.
+  Google) sees the public IP. With the generated key (20 characters of
+  `[a-zA-Z0-9]`) they cannot derive the key or forge an offer. A hand-set key
+  may be as short as 8 characters; the room hash is one unsalted SHA-256 of
+  `"raptor:" + key` (raptor's wire format), so a short or guessable key can
+  be searched offline by a tracker operator.
 - No TURN: a symmetric NAT (some mobile networks, CGNAT) can prevent the
   direct path; nothing relays media.
 - Audio is PCMU from `audio.codec2 = pcmu` (the WebRTC default), no libopus
@@ -1022,8 +1027,9 @@ State plainly:
   PT 0, which the browser's full offer has because share.js prefers PCMU. PCMA
   is not in that offer, so `audio.codec = pcma` gives video only. Without PCMU:
   Opus if built, else video only.
-- Talk-back (unreleased): `webtorrent.talk = 1` (default 0, live) in a build
-  with the backchannel and `audio.backchannel = 1` at boot answers the audio
+- Talk-back (since v1.15.0): `webtorrent.talk = 1` (default 0, live) in a
+  build with the backchannel, `audio.backchannel = 1` at boot and
+  `audio.spk_enabled = 1` answers the audio
   `sendrecv`; the viewer's Talk button then sends PCMU to the camera speaker.
   Whoever has the link can then also speak through the camera. Host-tested
   (`make test-wt-talk`) and tested on a T31 (OpenIMP) over a local tracker

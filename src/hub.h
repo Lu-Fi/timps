@@ -123,7 +123,7 @@ void        hub_request_idr_since(int src, int64_t since_us);
 
 /* Minimum spacing between IDRs forced by drop RECOVERY. One second is exactly
  * the cadence rtsp.c/httpd.c/record.c each already promised themselves, so a
- * single slow consumer heals no slower than before; what changes is that the
+ * first recovery heals no slower than before; what changes is that the
  * budget is now the STREAM's, not the consumer's, and N slow consumers can no
  * longer force N IDRs/s onto the one shared encoder. Deliberately not tied to
  * videoN.gop: at the fleet's gop=50 / fps=15-25 the natural GOP is 2-3.3 s, so

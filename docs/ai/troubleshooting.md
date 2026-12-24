@@ -1461,8 +1461,12 @@ whose host vanished without a FIN (power cut, WiFi drop) is dropped after
 
 **Choppy RTSP / drops over a VPN or WiFi:**
 `session=… chn=N: send queue overflowed, dropping frames (client/network too
-slow) - details at DEBUG` (`MS_RTSP_QCAP` = 64). Lower `videoN.bitrate`,
-prefer TCP interleaved, and check `rtsp.mtu` — the default **1200** is
+slow) - details at DEBUG` (`MS_RTSP_QCAP` = 64). The 64 queue slots (audio
+packets share them) bind before `general.client_queue_kb` unless the mean
+packet is above 32 KB, so raising that key does not make an RTSP client drop
+later. **Since v1.15.1** a client that lost frames skips the rest of that GOP
+and resumes at the next keyframe instead of showing a smeared picture. Lower
+`videoN.bitrate`, prefer TCP interleaved, and check `rtsp.mtu` — the default **1200** is
 already the VPN-safe value; 1400 is a LAN-only optimisation and will
 fragment over most tunnels. Range is 548..1472.
 
@@ -1971,6 +1975,7 @@ restart. Same for the RTSP `trackID=2` backchannel, which answers
 | `400` / `bad rate` | `?rate=` must be one of 8000, 16000, 24000, 32000, 44100, 48000. Log: `refused: unsupported rate=<value>` (only the value: the query string also carries the token). | |
 | `403` / `bad origin` | Log: `refused: cross-origin upgrade`. The `Origin` host must match the `Host` host (**ports are deliberately not compared**, because the WebUI is served by uhttpd on a different port). An `Origin` of `null` (sandboxed iframe) is refused; **no** `Origin` at all is allowed. | Serve the talk page from the camera's own hostname/IP. |
 | WebSocket close **1008** `speaker busy` | Another talker holds the speaker. Log: `another talker holds the speaker - closing`. The owner is stolen only after 10 s of silence (`backchannel owner idle >10s - releasing speaker for queued playback`). | Wait, or close the other session. |
+| WebSocket close **1011** `speaker unavailable` (**since v1.15.1**) | The audio output could not be opened (`audio.spk_enabled = 0`, or the AO device failed). Log: `speaker unavailable - closing`. Up to v1.15.0 the frames were counted as accepted and dropped. | Set `audio.spk_enabled = 1`; check the AO lines in the log. |
 | WebSocket close **1001** `idle` | 10 s with no frames. | |
 | WebSocket close **1003** `binary frames only` / **1009** | Client sent the wrong frame type, or a payload over 1024 bytes. | |
 
@@ -3238,6 +3243,7 @@ No message carries the share key or the link.
 | `talk` | `refused: unsupported rate=%.*s` | W | **since v1.9.28**. Until v1.9.27 `refused: unsupported rate= in %s`, which logged the whole query string, token included. `?rate=` must be 8000/16000/24000/32000/44100/48000. iOS Safari commonly forces 48000. |
 | `talk` | `refused: cross-origin upgrade` | W | The `Origin` host must match the `Host` host (ports are not compared). `Origin: null` is refused. §6.4 |
 | `talk` | `another talker holds the speaker - closing` | W | Speaker contention; close code 1008. The owner is stolen only after 10 s of silence. |
+| `talk` | `speaker unavailable - closing` | W | **Since v1.15.1.** The audio output cannot be opened; close code 1011. |
 | `spk` | `play: cannot open %s: %s` / `play: bad WAV header in %s` / `play: op_open_file(%s) failed (%d)` | W | The sound file is missing or not a supported format. |
 | `spk` | `play: %s is Opus but USE_PLAY_OPUS not built` | W | Rebuild with `BR2_PACKAGE_TIMPS_PLAY_OPUS`, or use WAV. |
 | `spk` | `backchannel owner idle >%llds - releasing speaker for queued playback` | W | Normal reclaim after 10 s. |
