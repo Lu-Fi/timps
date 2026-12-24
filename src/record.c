@@ -336,7 +336,20 @@ static int prune_free(int min_free_mb)
 
         if (!n) return 0;                    /* nothing left to prune */
         for (int i=0;i<n;i++){
-            if (unlink(cand[i].path)!=0) return 0;
+            if (unlink(cand[i].path)!=0){
+                if (errno==ENOENT) continue;
+                /* read-only remount / I/O error: without the backoff the
+                 * open retry walks the whole tree twice a second */
+                int err=errno;
+                static int64_t unlink_logged_us;
+                if (!unlink_logged_us || ms_now_us()-unlink_logged_us>60*1000000LL){
+                    LOGE(MOD,"prune: unlink %s: %s - not recording",cand[i].path,strerror(err));
+                    unlink_logged_us=ms_now_us();
+                }
+                note_werr("prune unlink",err);
+                refused_until_us=ms_now_us()+5*1000000;
+                return -1;
+            }
             LOGI(MOD,"pruned %s (free %lld MB < %d)",cand[i].path,fm,min_free_mb);
             fm=ms_free_mb(dir);
             if (fm<0 || fm>=min_free_mb) return 0;
