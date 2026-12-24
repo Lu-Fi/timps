@@ -180,6 +180,10 @@ ms_dtls_ctx *ms_dtls_ctx_new(const char *cert_file, const char *key_file)
      * STUN Binding Request carrying a valid HMAC-SHA1 over our ice-pwd. Any
      * future change that feeds this from an unvalidated address MUST restore
      * cookies here.
+     * Limit: on the WebTorrent path the tracker also knows the ICE password,
+     * so it (or a path observer) can latch a spoofed peer address and make
+     * us send our server flight there, up to 30 s per answered offer. No
+     * media follows (the fingerprint check fails).
      * This call is NOT optional dressing: mbedtls_ssl_config_defaults()
      * installs dummy cookie callbacks that always fail, so a DTLS server that
      * never calls this cannot complete a handshake at all. */

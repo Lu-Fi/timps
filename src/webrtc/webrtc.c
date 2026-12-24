@@ -203,6 +203,10 @@ typedef struct {
 
 static wrtc_session   g_sess[WEBRTC_MAX_SESSIONS];
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
+#ifdef USE_WEBTORRENT
+/* remote offers in answer_offer(); webrtc_stop() waits for them */
+static int g_inflight, g_stopping;
+#endif
 static unsigned        g_gen_ctr;
 static ms_dtls_ctx    *g_dtls_ctx;
 static int             g_port_cfg;
@@ -573,6 +577,11 @@ static void sess_release(wrtc_session *s)
     srtp_wipe(s->lpwd, sizeof s->lpwd);
     srtp_wipe(s->lufrag, sizeof s->lufrag);
     srtp_wipe(s->expect_user, sizeof s->expect_user);
+#ifdef USE_WEBTORRENT
+    srtp_wipe(s->rpwd, sizeof s->rpwd);
+    srtp_wipe(s->tiebreak, sizeof s->tiebreak);
+#endif
+    srtp_wipe(s->peer_fp, sizeof s->peer_fp);
     __sync_synchronize();
     s->used = 0;
 }
@@ -1097,7 +1106,6 @@ static void *sess_thread(void *arg)
                      * which is what makes HelloVerifyRequest redundant here.
                      * Do not relax this condition. */
                     if (s->have_peer && same_addr(&from, &s->peer)) {
-                        last_rx = ms_now_us();
                         if (!s->dtls)
                             s->dtls = ms_dtls_new(g_dtls_ctx, s->fd, &s->peer);
                         if (s->dtls) {
@@ -1752,6 +1760,13 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
     if (b.ovf) { sess_release(s); return 500; }
     snprintf(sid, (size_t)sidcap, "%s", s->id);
 
+#ifdef USE_WEBTORRENT
+    /* the offer may have outlived webrtc_stop()'s wait */
+    pthread_mutex_lock(&g_mx);
+    int stopping = g_stopping;
+    pthread_mutex_unlock(&g_mx);
+    if (stopping) { sess_release(s); return 503; }
+#endif
     s->run = 1;
     /* MS_STACK_CONN, not MS_STACK_UTIL: this thread runs an mbedTLS
      * handshake, the same reason httpd.c's connection threads use it. */
@@ -1792,9 +1807,6 @@ int webrtc_whep(const char *offer, const char *local_ip, int req_chn,
 {
     return answer_offer(offer, local_ip, req_chn, agent, ans, anscap, sid, sidcap, NULL);
 }
-
-/* remote offers in answer_offer(); webrtc_stop() waits for them */
-static int g_inflight, g_stopping;
 
 int webrtc_answer_remote(const char *offer, const char *local_ip, wrtc_remote *rm,
                          char *ans, int anscap, char *sid, int sidcap)
