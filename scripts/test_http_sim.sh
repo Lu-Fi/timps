@@ -49,6 +49,18 @@ expect "loopback peer is exempt" 200 "$(code -H 'Host: attacker.example' http://
 # a /control body must not depend on the header bytes in front of it
 CK=$(head -c 3800 /dev/zero | tr '\0' a)
 expect "POST behind 3.8 KB of cookies" 200 "$(code -H "Cookie: s=$CK" -X POST -d '{"image":{"contrast":120}}' http://127.0.0.1:18880/control)"
+CK=$(head -c 5000 /dev/zero | tr '\0' a)
+expect "head over the buffer: 431" 431 "$(code -H "Cookie: s=$CK" http://127.0.0.1:18880/control)"
+# raw request: status and seconds until the answer (LF-only head, no waiting for the deadline)
+raw() { python3 -c "
+import socket,sys,time
+s=socket.create_connection(('127.0.0.1',18880));t=time.time()
+s.sendall(sys.argv[1].encode().decode('unicode_escape').encode())
+d=s.recv(4096).split(b' ')[1].decode();print(d,'fast' if time.time()-t<2 else 'slow')" "$1"; }
+expect "LF-only head, GET" "200 fast" "$(raw 'GET /control HTTP/1.0\nHost: x\n\n')"
+expect "LF-only head, POST" "200 fast" "$(raw 'POST /control HTTP/1.0\nContent-Length: 26\n\n{"image":{"contrast":120}}')"
+expect "responses: no-store" 1 "$(curl -s -i http://127.0.0.1:18880/control | grep -ci '^Cache-Control: no-store')"
+expect "responses: nosniff" 1 "$(curl -s -i http://127.0.0.1:18880/control | grep -ci '^X-Content-Type-Options: nosniff')"
 expect "POST body over 8 KB" 413 "$(code -X POST -d "{\"a\":\"$(head -c 9000 /dev/zero | tr '\0' x)\"}" http://127.0.0.1:18880/control)"
 
 # /control persistence: first change written at once, a burst coalesced into

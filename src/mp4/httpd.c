@@ -285,6 +285,17 @@ static const char *head_find(const char *buf, const char *body, const char *name
     return NULL;
 }
 
+/* End of the request head: the byte after the first blank line (CRLFCRLF, or
+ * the bare-LF forms), NULL while the head is incomplete. */
+static const char *head_end(const char *buf)
+{
+    for (const char *p = strchr(buf, '\n'); p; p = strchr(p + 1, '\n')) {
+        if (p[1] == '\n') return p + 2;
+        if (p[1] == '\r' && p[2] == '\n') return p + 3;
+    }
+    return NULL;
+}
+
 /* One read for the deadline-bounded head/body loops: >0 bytes, 0 = nothing
  * yet (retry under the caller's deadline), <0 = EOF/error. ms_tls_read()'s 0
  * is "no data yet" (a non-application record), not EOF. TLS reads run
@@ -398,7 +409,8 @@ static void http_send_ex(hconn *c, const char *status, const char *ctype,
     char hdr[1024];
     int n = snprintf(hdr, sizeof hdr,
         "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n%s"
-        "Cache-Control: no-cache\r\nConnection: close\r\n\r\n",
+        "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+        "Connection: close\r\n\r\n",
         status, ctype, bodylen, extra ? extra : "");
     if (n >= (int)sizeof hdr) return;      /* never send a truncated header */
     struct iovec iov[2];
@@ -938,7 +950,7 @@ static void snapshot_jpg(hconn *c, int src)
     } else if (busy) {
         http_send_ex(c,"503 Service Unavailable","text/plain",MEDIA_CORS,"busy",4);
     } else {
-        http_send_ex(c,"503 Unavailable","text/plain",MEDIA_CORS,"no frame",8);
+        http_send_ex(c,"503 Service Unavailable","text/plain",MEDIA_CORS,"no frame",8);
     }
 }
 
@@ -1163,67 +1175,36 @@ static int http_check_auth(const ms_config *cfg, const char *buf,
     const char *user = cfg->http_user[0] ? cfg->http_user : cfg->rtsp_user;
     const char *pass = cfg->http_user[0] ? cfg->http_pass : cfg->rtsp_pass;
     if (!user[0]) return 1;                        /* auth disabled */
-    /* find Authorization header (case-insensitive) */
-    const char *p = buf;
-    while (*p) {
-        if (strncasecmp(p,"Authorization:",14)==0) {
-            p+=14; while(*p==' ')p++;
-            char line[512]; int i=0;
-            while (*p && *p!='\r' && *p!='\n' && i<(int)sizeof(line)-1) line[i++]=*p++;
-            line[i]=0;
-            if (strncasecmp(line,"Digest",6)==0) {
-                char cn[64], nc[16];
-                /* path is the request line's Request-URI (2nd token, %255s):
-                 * the client's digest uri MUST match it or the response is a
-                 * replay for a different URI - reject like any auth failure */
-                if (!auth_http_digest(method, path, line, user, pass,
-                                      cn, sizeof cn, nc, sizeof nc))
-                    return 0;                      /* wrong user/pass/uri/format */
-                if (http_nonce_check(cn, nc, ip)) return 1;
-                if (digest_stale) *digest_stale = 1;
-                return 0;
-            }
-            return auth_http_basic(line, user, pass);
-        }
-        const char *e=strchr(p,'\n'); if(!e)break; p=e+1;
+    char line[512];
+    if (!auth_hdr_get(buf, "Authorization", line, sizeof line)) return 0;
+    if (strncasecmp(line,"Digest",6)==0) {
+        char cn[64], nc[16];
+        /* path is the request line's Request-URI (2nd token, %255s):
+         * the client's digest uri MUST match it or the response is a
+         * replay for a different URI - reject like any auth failure */
+        if (!auth_http_digest(method, path, line, user, pass,
+                              cn, sizeof cn, nc, sizeof nc))
+            return 0;                      /* wrong user/pass/uri/format */
+        if (http_nonce_check(cn, nc, ip)) return 1;
+        if (digest_stale) *digest_stale = 1;
+        return 0;
     }
-    return 0;
+    return auth_http_basic(line, user, pass);
 }
 
 #ifdef USE_CONTROL
-/* copy the value of request header 'name' (give it WITH the trailing ':')
- * into out; case-insensitive, matched at line starts only. Returns 1 if
- * found. The value is cut at CR/LF, so it can never inject headers when
- * reflected into a response. Only the /control+/events token/CORS helpers
- * below use this, hence the USE_CONTROL guard. */
-static int http_header(const char *buf, const char *name, char *out, int cap)
-{
-    size_t nl = strlen(name);
-    const char *p = buf;
-    while (*p) {
-        if (strncasecmp(p, name, nl)==0) {
-            p += nl; while (*p==' ') p++;
-            int i=0;
-            while (*p && *p!='\r' && *p!='\n' && i<cap-1) out[i++]=*p++;
-            out[i]=0;
-            return 1;
-        }
-        const char *e=strchr(p,'\n'); if(!e)break; p=e+1;
-    }
-    return 0;
-}
-
 /* token auth for /control, /events and the HTTP media endpoints: the token
  * travels as "X-Timps-Token:" header or as ?token= in the query string
  * (header preferred - a query token can end up in proxy/access logs; <img>/
  * <video src>/EventSource can only use the query form). Valid tokens: the
  * random per-boot g_ctl_token (published only to local privileged readers
  * via http.token_file) and the optional persistent http.token secret.
- * Constant-time comparison. The token never unlocks RTSP. */
+ * Constant-time comparison. The token never unlocks RTSP.
+ * Returns 1 valid, 0 none presented, -1 presented and wrong. */
 static int http_check_token(const ms_config *cfg, const char *buf, const char *path)
 {
     char tok[128];
-    if (!http_header(buf, "X-Timps-Token:", tok, sizeof tok)) {
+    if (!auth_hdr_get(buf, "X-Timps-Token", tok, sizeof tok)) {
         const char *q = ms_qparam(path, "token");
         if (!q) return 0;
         int i=0;
@@ -1233,7 +1214,7 @@ static int http_check_token(const ms_config *cfg, const char *buf, const char *p
     if (!tok[0]) return 0;
     if (g_ctl_token[0]     && auth_token_eq(tok, g_ctl_token))     return 1;
     if (cfg->http_token[0] && auth_token_eq(tok, cfg->http_token)) return 1;
-    return 0;
+    return -1;
 }
 
 /* CORS header set for /control responses: reflect the request's Origin (a
@@ -1245,7 +1226,7 @@ static int http_cors(const char *buf, char *out, int cap)
 {
     char origin[256];
     out[0]=0;
-    if (!http_header(buf, "Origin:", origin, sizeof origin) || !origin[0])
+    if (!auth_hdr_get(buf, "Origin", origin, sizeof origin) || !origin[0])
         return 0;
     snprintf(out, (size_t)cap,
         "Access-Control-Allow-Origin: %s\r\n"
@@ -1747,9 +1728,8 @@ static int peek_first_byte(int fd, int wait_ms)
 #define CONTROL_BODY_MAX 8192
 static char *read_body_heap(hconn *c, const char *buf, int n, const char **status, int max)
 {
-    const char *hdr_end = strstr(buf, "\r\n\r\n");
-    if (!hdr_end) { *status = "400 Bad Request"; return NULL; }
-    const char *body = hdr_end + 4;
+    const char *body = head_end(buf);
+    if (!body) { *status = "400 Bad Request"; return NULL; }
     if (head_find(buf, body, "Transfer-Encoding:")) { *status = "411 Length Required"; return NULL; }
     const char *cl = head_find(buf, body, "Content-Length:");
     int clen = cl ? atoi(cl) : 0;
@@ -1917,7 +1897,12 @@ static void *conn_thread(void *arg)
         if (r < 0) break;
         n += r;
         buf[n] = 0;
-        if (strstr(buf,"\r\n\r\n") || n >= (int)sizeof(buf)-1) break;
+        if (head_end(buf) || n >= (int)sizeof(buf)-1) break;
+    }
+    if (n >= (int)sizeof(buf)-1 && !head_end(buf)) {
+        http_send(c,"431 Request Header Fields Too Large","text/plain",
+                  "header too large",16);
+        goto done;
     }
     if (n>0) {
         buf[n]=0;
@@ -1941,7 +1926,7 @@ static void *conn_thread(void *arg)
              * because EventSource and <img>/<video src> cannot send custom
              * headers. */
             char cors[512]; cors[0]=0;
-            int tok_ok = 0;
+            int tok_ok = 0, tok_bad = 0;
             int creds = c->cfg->http_user[0] || c->cfg->rtsp_user[0];
             c->mcors = creds || c->local;
 #ifdef USE_CONTROL
@@ -1976,6 +1961,7 @@ static void *conn_thread(void *arg)
                ) {
                 /* also in a preflight: its URL carries the ?token= */
                 tok_ok = http_check_token(c->cfg, buf, path);
+                if (tok_ok < 0) { tok_bad = 1; tok_ok = 0; }
                 if (tok_ok) c->mcors = 1;
                 int cors_ok = !media || c->mcors;
                 if (cors_ok) http_cors(buf, cors, sizeof cors);
@@ -1993,7 +1979,7 @@ static void *conn_thread(void *arg)
                     const char *pna = "";
                     char pnaq[16];
                     if (cors_ok && (tok_ok || auth_origin_ok(buf)) &&
-                        http_header(buf, "Access-Control-Request-Private-Network:",
+                        auth_hdr_get(buf, "Access-Control-Request-Private-Network",
                                     pnaq, sizeof pnaq) && !strcasecmp(pnaq,"true"))
                         pna = "Access-Control-Allow-Private-Network: true\r\n";
                     char r[768];
@@ -2015,8 +2001,10 @@ static void *conn_thread(void *arg)
                 !http_check_auth(c->cfg, buf, method, path, c->peer.sin_addr.s_addr, &stale)) {
                 /* only real credential failures feed the rate-limited
                  * brute-force report: a header-less request is the normal
-                 * digest first round-trip, a stale nonce a normal retry */
-                if (!stale && strcasestr(buf, "\nAuthorization:")) {
+                 * digest first round-trip, a stale nonce a normal retry. A
+                 * wrong token counts like a wrong password. */
+                char ah[2];
+                if (!stale && (tok_bad || auth_hdr_get(buf, "Authorization", ah, sizeof ah))) {
                     struct sockaddr_in pa; socklen_t pl = sizeof pa;
                     char ip[INET_ADDRSTRLEN] = "?";
                     if (getpeername(c->fd, (struct sockaddr*)&pa, &pl) == 0)
@@ -2200,9 +2188,8 @@ static void *conn_thread(void *arg)
                     #undef CONTROL_JSON_CAP
                     control_get_done: ;
                 } else {
-                    char *body = strstr(buf,"\r\n\r\n");
+                    char *body = (char *)head_end(buf);
                     if (body) {
-                        body += 4;
                         /* body may arrive split: finish per Content-Length */
                         int have = n - (int)(body - buf), clen = 0;
                         /* Found by review: chunked bodies were previously read
