@@ -493,7 +493,7 @@ Nested per-section objects, matching the config-file section prefixes:
   "video": {"0":{"bitrate":3500},"1":{"bitrate":600}},
   "privacy": {"0":{"0":{"enabled":1,"x":0,"y":0,"w":200,"h":100,"color":"0xFF000000"}}},
   "roi": {"0":{"0":{"enabled":1,"x":640,"y":320,"w":320,"h":240,"qp":-6,"qp_mode":1}}},
-  "sensor": {"model":"gc2053","i2c_addr":55,"fps":25,"width":1920,"height":1080},
+  "sensor": {"fps":25,"width":1920,"height":1080},
   "daynight": {"mode":"sun","sun_latitude":52.52,"sun_longitude":13.40},
   "motion": {"enabled":1,"sensitivity":128,"cols":5,"rows":5},
   "record": {"active":1},

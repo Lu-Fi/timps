@@ -665,17 +665,18 @@ enum {
       (int)sizeof ((TT*)0)->fld }
 
 #define TT ms_sensor_cfg
-/* every sensor.* key is F_CTRL (POST-able), matching the old SENSOR[] array
- * in control.c verbatim: persist-only (applied at the next ISP init), like
- * videoN.*. */
+/* fps/width/height are F_CTRL (persist-only, applied at the next ISP init,
+ * like videoN.*). model and i2c_addr are file-only: a wrong one persisted by
+ * POST fails AddSensor on every start, and httpd only comes up after the HAL,
+ * so /control could not undo it. */
 static const cfg_field sensor_fields[] = {
-    FS("model",     0,             model, F_CTRL),
+    FS("model",     0,             model, 0),
     /* F-01: sensor.* is POSTable via /control and persists to timps.conf, so a
      * garbage numeric (e.g. width=70000, i2c_addr=-5) would survive a reboot and
      * feed bad values into the ISP init -> respawn crash-loop (the registry
      * override at config_finalize only guards sensor.model, not the numerics).
      * Clamp like videoN.*; lo=0 keeps 0 meaning "auto". */
-    F ("i2c_addr",  "i2c_address", i2c_addr, T_INT, F_CTRL, 0,0x7F),
+    F ("i2c_addr",  "i2c_address", i2c_addr, T_INT, 0,      0,0x7F),
     F ("fps",       0,             fps,      T_INT, F_CTRL, 0,120),
     F ("width",     0,             width,    T_INT, F_CTRL, 0,8192),
     F ("height",    0,             height,   T_INT, F_CTRL, 0,8192),

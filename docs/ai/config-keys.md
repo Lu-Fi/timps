@@ -281,17 +281,20 @@ Pitfalls
 
 ## 3. `sensor.*`
 
-The first five keys are `F_CTRL` (POST-able) but **restart** — they are consumed at
-the next ISP init only. `ing_control()` logs `persisted, applies on restart` and
-the POST reply lists them under `deferred`. The six board-wiring keys below
-them (**since v1.10.0**) are **file-only** (no `F_CTRL`: a wrong bus
-or pin over HTTP would crash-loop the ISP) and restart-applied; GET `/control`
-shows them read-only in the `sensor` object.
+`sensor.fps`, `sensor.width` and `sensor.height` are `F_CTRL` (POST-able);
+width and height apply at the next ISP init only (`ing_control()` logs
+`persisted, applies on restart` and the POST reply lists them under
+`deferred`). `sensor.model` and `sensor.i2c_addr` are **file-only since
+v1.15.1** (POST: `ignored`, error 103): a wrong one fails `AddSensor` on every
+start, and `/control` only comes up after the HAL, so it could not be undone
+over HTTP. The six board-wiring keys below them (**since v1.10.0**) are
+file-only for the same reason. All are shown read-only in the `sensor` object
+of GET `/control`.
 
 | Key | Type | Default | Range | Apply | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `sensor.model` | string[64] | *(unset)* → autodetect | — | restart | Sensor driver name, e.g. `gc2053`. |
-| `sensor.i2c_addr` | int | *(unset)* → autodetect | 0..0x7F | restart | Alias `sensor.i2c_address`. Hex (`0x37`) accepted. |
+| `sensor.model` | string[64] | *(unset)* → autodetect | — | file-only, restart | Sensor driver name, e.g. `gc2053`. POST-able up to v1.15.0. |
+| `sensor.i2c_addr` | int | *(unset)* → autodetect | 0..0x7F | file-only, restart | Alias `sensor.i2c_address`. Hex (`0x37`) accepted. POST-able up to v1.15.0. |
 | `sensor.fps` | int | *(unset)* → autodetect, **capped** | 0..120 | live (POST, **since v1.13.0**; `0` = auto: restart) | **Since v1.13.0** a POSTed value > 0 retimes the running sensor (`IMP_ISP_Tuning_SetSensorFPS`) without a restart; the log line `sensor fps: requested N, driver holds n/d` shows what the driver took, and a refused set falls back to "applies on restart". Streams keep their `videoN.fps` setting and simply get fewer frames when the sensor runs slower; the frame-rate conversion of a stream below the sensor rate is not re-derived (unmeasured). With `"persist":false` the value is not written (board day/night hooks). `0` = auto. **since v1.9.19:** the autodetected value is capped at **30** (`SENSOR_AUTO_FPS_CAP` in `src/config.c`); **since v1.9.20** the cap is raised to the fastest *enabled* `videoN.fps` when that is higher, so a stream configured above 30 still gets its frames. An explicit value is used as given. Before v1.9.19 the driver's `max_fps` was taken verbatim. |
 | `sensor.width` | int | *(unset)* → autodetect | 0..8192 | restart | `0` = auto. On T10/T20/T21/T30 the driver's `/proc/jz/sensor` size is often empty until the sensor runs; since v1.10.0 the HAL reads it again after `IMP_ISP_EnableSensor` (before the first channel) instead of keeping video0's size as the sensor size. |
 | `sensor.height` | int | *(unset)* → autodetect | 0..8192 | restart | `0` = auto. |

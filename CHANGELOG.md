@@ -46,6 +46,12 @@ semantic versioning.
   `jpeg.snapshot_path` pictures. While a privacy region is enabled it now
   hands out nothing; the piggyback encoders (masked) are used instead.
 
+### Changed
+
+- `sensor.model` and `sensor.i2c_addr` are file-only: a POST reports them as
+  `ignored` (error 103). A wrong value persisted over `/control` made every
+  start fail before the HTTP server came up.
+
 ## [1.15.0] - 2026-12-15
 
 ### Added
