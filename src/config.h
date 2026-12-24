@@ -767,6 +767,9 @@ const cfg_field *cfg_fields_daynight(int *n);
 const cfg_field *cfg_fields_general(int *n);
 const cfg_field *cfg_fields_video(int *n);     /* one videoN stream */
 const cfg_field *cfg_fields_privacy(int *n);   /* one privacy region */
+/* 1 if any stream has an enabled privacy region (the dedicated jpeg.* channel
+ * has no OSD group and cannot draw them) */
+int config_privacy_any(const ms_config *cfg);
 const cfg_field *cfg_fields_roi(int *n);       /* one encoder ROI region */
 #ifdef USE_WEBTORRENT
 const cfg_field *cfg_fields_webtorrent(int *n);

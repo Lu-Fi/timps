@@ -792,7 +792,7 @@ marked `noget`, so `GET /control` never echoes it either.
 
 | Key | Type | Default | Range | Apply | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `jpeg.enabled` | bool | **`0`** | — | file-only, restart | Off by default. The per-stream piggyback encoders (`videoN.jpeg`, default on) normally cover snapshots and the WebUI thumbnail; this dedicated channel is the old "stream2". |
+| `jpeg.enabled` | bool | **`0`** | — | file-only, restart | Off by default. The per-stream piggyback encoders (`videoN.jpeg`, default on) normally cover snapshots and the WebUI thumbnail; this dedicated channel is the old "stream2". It has no OSD and cannot draw privacy masks: **since v1.15.1** it hands out no frame and writes no `jpeg.snapshot_path` while any `privacyN.M.enabled` is set (one WARN `dedicated JPEG channel withheld`); snapshots and MJPEG then come from a piggyback encoder, or fail if there is none. Up to v1.15.0 its pictures were unmasked. |
 | `jpeg.width` | int | `640` | 64..4096 | file-only, restart | |
 | `jpeg.height` | int | `360` | 64..4096 | file-only, restart | |
 | `jpeg.quality` | int | `75` | 1..100 | file-only, restart | |

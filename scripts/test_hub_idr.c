@@ -327,6 +327,18 @@ static void t_recovery_backoff_tick(void)
     ck_eq(gap >= HUB_IDR_RECOVERY_MAX_US - 10000, 1, "the interval reaches the maximum");
 }
 
+/* the dedicated jpeg.* channel cannot draw privacy masks (review 2026-12-24) */
+static void t_jpeg_src_privacy(void)
+{
+    static ms_config c;
+    cur = "dedicated JPEG source vs privacy masks";
+    memset(&c, 0, sizeof c);
+    c.jpeg.enabled = 1;
+    ck_eq(hub_pick_jpeg_src(&c, -1, 0), HUB_JPEG_SRC, "no mask: dedicated channel");
+    c.privacy[1][2].enabled = 1;
+    ck_eq(hub_pick_jpeg_src(&c, -1, 0), -1, "a mask on any stream: not the dedicated channel");
+}
+
 int main(void)
 {
     printf("hub shared IDR clock\n\n");
@@ -345,6 +357,7 @@ int main(void)
     t_stalled_consumer_counted();
     t_recovery_backoff();
     t_recovery_backoff_tick();
+    t_jpeg_src_privacy();
 
     printf("\n%d/%d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;

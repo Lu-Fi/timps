@@ -41,6 +41,10 @@ semantic versioning.
   attribute, and USERNAME is compared before the HMAC. Before, a datagram
   with hundreds of FINGERPRINTs cost one CRC over the message each, from
   any sender.
+- Privacy masks: the dedicated `jpeg.*` channel (`jpeg.enabled = 1`, off by
+  default) has no OSD and served unmasked `/snapshot.jpg`, MJPEG and
+  `jpeg.snapshot_path` pictures. While a privacy region is enabled it now
+  hands out nothing; the piggyback encoders (masked) are used instead.
 
 ## [1.15.0] - 2026-12-15
 

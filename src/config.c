@@ -2510,6 +2510,14 @@ const cfg_field *cfg_fields_daynight(int *n)  { *n = NF(daynight_fields);  retur
 const cfg_field *cfg_fields_general(int *n)   { *n = NF(general_fields);   return general_fields; }
 const cfg_field *cfg_fields_video(int *n)     { *n = NF(video_fields);     return video_fields; }
 const cfg_field *cfg_fields_privacy(int *n)   { *n = NF(privacy_fields);   return privacy_fields; }
+
+int config_privacy_any(const ms_config *cfg)
+{
+    for (int s = 0; s < MS_MAX_VSTREAM; s++)
+        for (int n = 0; n < MS_MAX_PRIVACY; n++)
+            if (cfg->privacy[s][n].enabled) return 1;
+    return 0;
+}
 const cfg_field *cfg_fields_roi(int *n)       { *n = NF(roi_fields);       return roi_fields; }
 #ifdef USE_WEBTORRENT
 const cfg_field *cfg_fields_webtorrent(int *n) { *n = NF(webtorrent_fields); return webtorrent_fields; }

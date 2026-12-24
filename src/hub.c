@@ -352,7 +352,7 @@ int hub_pick_jpeg_src(const ms_config *cfg, int chn, int strict)
         g_cfg_boot.video[chn].enabled && g_cfg_boot.video[chn].jpeg_enabled)
         return HUB_JPEG_SRC_N(chn);
     if (strict) return -1;
-    if (cfg->jpeg.enabled) return HUB_JPEG_SRC;
+    if (cfg->jpeg.enabled && !config_privacy_any(cfg)) return HUB_JPEG_SRC;
     for (int i=0;i<MS_MAX_VSTREAM;i++)
         if (g_cfg_boot.video[i].enabled && g_cfg_boot.video[i].jpeg_enabled)
             return HUB_JPEG_SRC_N(i);

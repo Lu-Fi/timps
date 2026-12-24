@@ -341,6 +341,7 @@ typedef struct {
     int          snapshot;   /* periodic file snapshot (dedicated chn only) */
     int          has_thr;    /* pthread_create succeeded: join in stop (M8) */
     int64_t      last_snapshot_us; /* ms_now_us() of the last file write (M8) */
+    int          priv_held;        /* frames withheld for privacy masks, logged */
     unsigned     reused, reuse_skipped; /* OpenIMP_Encoder_StreamIsReused */
     volatile int run, active;
     pthread_t    thr;
@@ -4466,6 +4467,18 @@ static void *jpeg_thread(void *arg)
             int64_t age = IMP_System_GetTimeStamp() - jhw;
             if (age > 0 && age < 2000000) pk->cap_age_us = (int32_t)age;
         }
+        /* no OSD group on the dedicated channel: never hand out a frame the
+         * privacy masks do not cover */
+        if (jc->src == HUB_JPEG_SRC && config_privacy_any(g_hcfg)) {
+            if (!jc->priv_held) {
+                LOGW(MOD,"jpeg chn%d: privacy masks set - dedicated JPEG channel "
+                         "withheld (use videoN.jpeg)", jc->chn);
+                jc->priv_held = 1;
+            }
+            pkt_unref(pk);
+            continue;
+        }
+        jc->priv_held = 0;
         if (snap_configured &&
             pub_now - jc->last_snapshot_us >= MS_SNAPSHOT_INTERVAL_US) {
             /* copy the path under config_str_lock, then do the (blocking)
