@@ -234,6 +234,7 @@ static void *tl_thread(void *arg)
     (void)arg;
     int64_t next_us=0;
     int cur_src=-1;                 /* last announced source, -1 = idle */
+    int wr_fails=0;                 /* consecutive failed shot writes */
 
     while (!ms_stopgate_stopped(&g_gate)){
         ms_presync_check();
@@ -292,7 +293,13 @@ static void *tl_thread(void *arg)
             int ok = (shot_write(p)==0);
             pkt_unref(p);
             if (ok) prune(tl.keep_days);
-            next_us = now + (int64_t)iv*1000000;
+            /* a full or read-only card: double the wait per failed shot (cap
+             * 5 min) instead of one create/unlink pair and log line per interval */
+            int64_t wait_us = (int64_t)iv*1000000;
+            if (ok) wr_fails=0;
+            else { if (wr_fails<8) wr_fails++; wait_us <<= wr_fails; }
+            if (wait_us > 300*1000000LL && wait_us > (int64_t)iv*1000000) wait_us = 300*1000000LL;
+            next_us = now + wait_us;
         } else {
             LOGW(MOD,"no frame from src=%d within %d ms - retrying in %ds",
                  src, 2*HUB_JPEG_GRAB_WAIT_MS, (int)(retry/1000000));
