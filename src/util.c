@@ -315,7 +315,9 @@ int ms_ratelog_due(ms_ratelog *r, unsigned *muted)
 {
     int due = 0;
     pthread_mutex_lock(&r->lock);
-    time_t now = time(NULL);
+    struct timespec mt;
+    clock_gettime(CLOCK_MONOTONIC, &mt);
+    time_t now = mt.tv_sec + 1;          /* never 0, t_last 0 = unused */
     if (!r->t_last || now - r->t_last >= 60) {
         *muted = r->muted;
         r->t_last = now; r->muted = 0; due = 1;

@@ -74,6 +74,14 @@ npf() { curl -s --max-time 5 -X POST "$L" -d "$1" | sed -n 's/.*"not_persisted":
 expect "persist:false: not_persisted"  1  "$(npf '{"persist":false,"image":{"sharpness":64}}')"
 expect "...applied live"               64 "$(curl -s $L | sed -n 's/.*"sharpness":\([0-9]*\).*/\1/p' | head -1)"
 expect "...not in the file"            "" "$(inconf image.sharpness)"
+sleep 3.5
+post '{"image":{"sharpness":64}}' >/dev/null
+expect "same value again: now in the file" 64 "$(inconf image.sharpness)"
+rej() { curl -s --max-time 5 -X POST "$L" -d "$1" | sed -n 's/.*"rejected":\([0-9]*\).*/\1/p'; }
+expect "number field, JSON true: rejected" 1 "$(rej '{"image":{"contrast":true}}')"
+expect "number field, 3M: rejected"    1  "$(rej '{"video":{"0":{"bitrate":"3M"}}}')"
+expect "...contrast unchanged"         120 "$(curl -s $L | sed -n 's/.*"contrast":\([0-9]*\).*/\1/p' | head -1)"
+expect "daynight.mode junk: rejected"  1  "$(rej '{"daynight":{"mode":"bogus"},"image":{"contrast":120}}')"
 post '{"image":{"brightness":14}}' >/dev/null
 post '{"image":{"brightness":15}}' >/dev/null
 expect "restart-required key: pending" 0  "$(post '{"sensor":{"fps":20}}')"
