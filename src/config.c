@@ -2430,6 +2430,7 @@ int config_write_keys(const char *path, const char *const *keys,
                     ungetc(ch, in);
                     raw = 1;
                     fwrite(line, 1, got, out);
+                    last_nl = 0;
                     for (int more = 1; more; ){
                         memset(line, 0, sizeof line);
                         if (!fgets(line, sizeof line, in)) break;
@@ -2438,8 +2439,8 @@ int config_write_keys(const char *path, const char *const *keys,
                         if (!np) while (m > 0 && !line[m-1]) m--;
                         fwrite(line, 1, m, out);
                         more = !np;
+                        last_nl = np != NULL;
                     }
-                    last_nl = 1;
                     continue;
                 }
             }

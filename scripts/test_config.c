@@ -344,6 +344,19 @@ int main(void)
         if (!long_ok || lines != 2) { printf("FAIL 1100-char comment not copied intact (%d lines)\n", lines); g_fail++; }
         else printf("ok   %-46s %d lines\n", "1100-char comment copied intact", lines);
     }
+    {
+        char body[1400];
+        int o = snprintf(body, sizeof body, "# ");
+        memset(body + o, 'w', 900); body[o + 900] = 0;   /* last line, no '\n' */
+        write_conf(body);
+        const char *k[] = { "record.dir" }, *v[] = { "/c" };
+        config_write_keys(g_path, k, v, 1);
+        static ms_config c; char got[256] = "";
+        config_load(&c, g_path);
+        config_get_kv(&c, "record.dir", got, sizeof got);
+        if (strcmp(got, "/c")) { printf("FAIL key appended after a long last line: record.dir [%s]\n", got); g_fail++; }
+        else printf("ok   %-46s record.dir = [%s]\n", "append after a long last line", got);
+    }
 
     /* alias lines of videoN / osdS.N / privacyS.N keys are replaced in place */
     {
