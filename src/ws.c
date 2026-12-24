@@ -45,6 +45,7 @@
 #endif
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -195,7 +196,14 @@ static int io_pending(const ws_io *io) {
 static ssize_t io_read(ws_io *io, void *buf, size_t n) {
 #ifdef USE_TLS
   if (io->tls) {
+    /* non-blocking for the read only: on the blocking fd each trickled
+     * byte of a partial record restarts SO_RCVTIMEO and the caller's
+     * deadline is only looked at between records. Writers are on this
+     * thread, so the flag is back to blocking before the next write. */
+    int fl = fcntl(io->fd, F_GETFL, 0);
+    if (fl >= 0) fcntl(io->fd, F_SETFL, fl | O_NONBLOCK);
     int r = ms_tls_read((ms_tls_conn *)io->tls, buf, (int)n);
+    if (fl >= 0) fcntl(io->fd, F_SETFL, fl);
     if (r > 0)
       return r;
     if (r == 0) { /* no data yet -> the POSIX "retry" spelling */
