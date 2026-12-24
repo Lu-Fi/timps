@@ -535,7 +535,20 @@ static void startup_give_up_abandoned(void)
 #endif
 static int marker_open;
 
-/* 1 = no marker left */
+/* the marker is older than MS_MARKER_CLEAR_S by its own file time: counts
+ * restarts of this process (a settings save restarts timpsd), and only after a
+ * few minutes of run time, since the file time can be build time before the
+ * first clock sync */
+static int marker_stale(int64_t run_us)
+{
+    struct stat st;
+    if (run_us < 600LL * 1000000 || stat(MS_STARTUP_REBOOT_MARKER, &st) != 0)
+        return 0;
+    time_t now = time(NULL);
+    return now > st.st_mtime && now - st.st_mtime >= MS_MARKER_CLEAR_S;
+}
+
+/* the marker is gone afterwards, or a failed unlink is not retried */
 static int marker_clear(void)
 {
     if (unlink(MS_STARTUP_REBOOT_MARKER) == 0){
@@ -851,7 +864,8 @@ int main(int argc, char **argv)
             for (int i = 0; i < MS_MAX_VSTREAM; i++)
                 if ((want & (1u << i)) && hub_get_fps(i) > 0.0) seen |= 1u << i;
             if ((seen & want) == want ||
-                ms_now_us() - run_t0 >= (int64_t)MS_MARKER_CLEAR_S * 1000000)
+                ms_now_us() - run_t0 >= (int64_t)MS_MARKER_CLEAR_S * 1000000 ||
+                marker_stale(ms_now_us() - run_t0))
                 marker_open = !marker_clear();
         }
 #ifdef USE_CONTROL
