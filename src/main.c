@@ -18,6 +18,7 @@
 #include "record.h"
 #include "timelapse.h"
 #include "srt.h"
+#include "testpattern.h"
 #ifdef USE_DAYNIGHT
 #include "daynight.h"
 #endif
@@ -888,6 +889,7 @@ int main(int argc, char **argv)
     record_stop();
     srt_stop();
     timelapse_stop();
+    tp_stop();
 #ifdef USE_DAYNIGHT
     daynight_stop();
 #endif
