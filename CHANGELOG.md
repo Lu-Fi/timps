@@ -37,6 +37,10 @@ semantic versioning.
 - Saving a `/control` change no longer replaces `/etc/timps.conf` with only
   the changed keys when the file exists but cannot be opened (EMFILE, EIO);
   the change stays live and is reported as not persisted.
+- WebRTC: a STUN request is rejected when FINGERPRINT is not its last
+  attribute, and USERNAME is compared before the HMAC. Before, a datagram
+  with hundreds of FINGERPRINTs cost one CRC over the message each, from
+  any sender.
 
 ## [1.15.0] - 2026-12-15
 

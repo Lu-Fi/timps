@@ -99,7 +99,7 @@ int stun_is_stun(const uint8_t *p, int len)
 }
 
 int stun_parse_request(const uint8_t *p, int len, const char *pwd,
-                       stun_req *out)
+                       const char *user, stun_req *out)
 {
     if (!stun_is_stun(p, len) || rd16(p) != STUN_BINDING) return 0;
     int mlen = rd16(p + 2);
@@ -131,6 +131,8 @@ int stun_parse_request(const uint8_t *p, int len, const char *pwd,
             /* Everything after MESSAGE-INTEGRITY is outside its coverage, and
              * per RFC 5389 only FINGERPRINT may legally follow it. */
             if (alen != 20 || integrity_ok) return 0;
+            /* a blind flood then costs no HMAC */
+            if (user && strcmp(out->username, user)) return 0;
             uint8_t hdr[20], mac[20];
             memcpy(hdr, p, 20);
             wr16(hdr + 2, (uint16_t)(off - 20 + 24));
@@ -141,7 +143,8 @@ int stun_parse_request(const uint8_t *p, int len, const char *pwd,
             break;
         }
         case A_FINGERPRINT: {
-            if (alen != 4) return 0;
+            /* the last attribute (RFC 5389 15.5): one CRC per message */
+            if (alen != 4 || val + 4 != len) return 0;
             uint8_t hdr[20];
             memcpy(hdr, p, 20);
             wr16(hdr + 2, (uint16_t)(off - 20 + 8));

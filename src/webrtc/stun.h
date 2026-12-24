@@ -28,9 +28,10 @@ int stun_is_stun(const uint8_t *p, int len);
  * MESSAGE-INTEGRITY against `pwd` (our ice-pwd, the short-term credential).
  * Returns 1 only for a request that carried a valid integrity attribute -
  * everything else is 0, which is what lets the DTLS layer below treat a
- * latched peer address as already authenticated. */
+ * latched peer address as already authenticated. A non-NULL `user` must
+ * match USERNAME, checked before the HMAC. */
 int stun_parse_request(const uint8_t *p, int len, const char *pwd,
-                       stun_req *out);
+                       const char *user, stun_req *out);
 
 /* Binding Success Response with XOR-MAPPED-ADDRESS, MESSAGE-INTEGRITY and
  * FINGERPRINT. Returns the length written, or -1. */

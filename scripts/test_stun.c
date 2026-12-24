@@ -39,7 +39,8 @@ int main(int argc, char **argv)
         uint8_t msg[1500];
         int n = hex2bin(argv[2], msg, sizeof msg);
         stun_req rq;
-        int ok = stun_parse_request(msg, n, pwd, &rq);
+        const char *user = argc > 3 ? argv[3] : NULL;
+        int ok = stun_parse_request(msg, n, pwd, user, &rq);
         printf("%d %s %d\n", ok, ok ? rq.username : "-", ok ? rq.use_candidate : 0);
         return ok ? 0 : 2;
     }

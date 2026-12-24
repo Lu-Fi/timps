@@ -1061,8 +1061,7 @@ static void *sess_thread(void *arg)
                  * 128-191 RTP/RTCP. */
                 if (buf[0] <= 3) {
                     stun_req rq;
-                    if (stun_parse_request(buf, n, s->lpwd, &rq) &&
-                        !strcmp(rq.username, s->expect_user)) {
+                    if (stun_parse_request(buf, n, s->lpwd, s->expect_user, &rq)) {
                         uint8_t rsp[STUN_MAX_MSG];
                         int rn = stun_build_response(rsp, sizeof rsp, rq.txid,
                                                      &from, s->lpwd);
