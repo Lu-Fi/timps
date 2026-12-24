@@ -324,6 +324,9 @@ int ms_path_unsafe(const char *dir, const char *name);
 void ms_presync_note(const char *path);
 void ms_presync_check(void);
 int  ms_presync_recent(time_t mtime);
+/* 1 while unsynced and the clock has not stepped yet: the age of a file of this
+ * run (now - mtime) is then real uptime, so a retention prune may use it */
+int  ms_presync_age_valid(void);
 /* 1 once /run/sync_success exists or a clock step was seen */
 int  ms_clock_synced(void);
 

@@ -79,9 +79,11 @@ static void prune_old(const char *base, time_t cutoff, int depth)
                 if (unlink(p)==0) LOGI(MOD,"removed orphaned %s",p);
                 continue;
             }
-            /* a pre-NTP-sync mtime says nothing about the shot's age */
+            /* a pre-NTP-sync mtime says nothing about the shot's age, except
+             * for this run's files before any clock step (never-synced camera) */
             if (l>4 && !strcmp(p+l-4,".jpg") && s.st_mtime<cutoff &&
-                (long)s.st_mtime >= MS_SANE_EPOCH && !ms_presync_recent(s.st_mtime)){
+                (long)s.st_mtime >= MS_SANE_EPOCH &&
+                (!ms_presync_recent(s.st_mtime) || ms_presync_age_valid())){
                 if (unlink(p)==0) LOGI(MOD,"pruned %s",p);
             }
         }

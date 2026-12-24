@@ -619,6 +619,16 @@ int ms_clock_synced(void)
     return r;
 }
 
+int ms_presync_age_valid(void)
+{
+    pthread_mutex_lock(&g_ps_lock);
+    int64_t step = ps_off_now() - g_ps_off;
+    int r = g_ps_state == 1 && step <= PRESYNC_STEP_S * 1000000LL &&
+            step >= -PRESYNC_STEP_S * 1000000LL;
+    pthread_mutex_unlock(&g_ps_lock);
+    return r;
+}
+
 int ms_presync_recent(time_t mtime)
 {
     pthread_mutex_lock(&g_ps_lock);
