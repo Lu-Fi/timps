@@ -1405,10 +1405,26 @@ static const cfg_section *section_find(const char *key, const char **field)
 
 static void key_canonical(const char *key, char *out, size_t cap)
 {
-    const char *fname = NULL;
+    int si, ii;
+    const char *fname = osd_key(key, &si, &ii);
+    const cfg_field *f = NULL;
+    if (fname) f = field_find(osd_item_fields, NF(osd_item_fields), fname);
+    else if ((fname = privacy_key(key, &si, &ii)))
+        f = field_find(privacy_fields, NF(privacy_fields), fname);
+    else if ((fname = roi_key(key, &si, &ii)))
+        f = field_find(roi_fields, NF(roi_fields), fname);
+    else if (!strncmp(key,"video0.",7) || !strncmp(key,"video1.",7)){
+        fname = key + 7;
+        f = field_find(video_fields, NF(video_fields), fname);
+    }
+    if (fname){
+        if (f) snprintf(out, cap, "%.*s%s", (int)(fname - key), key, f->name);
+        else   snprintf(out, cap, "%s", key);
+        return;
+    }
     const cfg_section *sec = section_find(key, &fname);
     if (sec){
-        const cfg_field *f = field_find(sec->fields, sec->nfields, fname);
+        f = field_find(sec->fields, sec->nfields, fname);
         if (f){ snprintf(out, cap, "%s%s", sec->prefix, f->name); return; }
     }
     snprintf(out, cap, "%s", key);
@@ -1634,6 +1650,30 @@ int config_key_is_str(const char *key)
 {
     const cfg_field *f = field_for_key(key);
     return f && f->type == T_STR;
+}
+
+/* 0 only when `key` is a plain numeric field and `val` is not a number in
+ * full. pint()/pflt() turn "true", "abc" or "3M" into 0 or a prefix. */
+int config_val_numeric_ok(const char *key, const char *val)
+{
+    const cfg_field *f = field_for_key(key);
+    if (!f || (f->type != T_INT && f->type != T_FLT && f->type != T_HEX)) return 1;
+    char *end = NULL;
+    const char *p = val;
+    while (*p==' ' || *p=='\t') p++;
+    if (!*p) return 0;
+    if (f->type == T_FLT) strtod(p, &end);
+    else if (f->type == T_HEX) strtoul(p, &end, 0);
+    else {
+        pnum(p, &end);
+        if (end && end != p && *end == '.' && end[1] >= '0' && end[1] <= '9'){
+            end++;                       /* "12.0": the fraction is cut, as before */
+            while (*end >= '0' && *end <= '9') end++;
+        }
+    }
+    if (end == p) return 0;
+    while (*end==' ' || *end=='\t') end++;
+    return *end == 0;
 }
 
 static void set_kv(ms_config *c, const char *key, const char *val)
@@ -2375,7 +2415,39 @@ int config_write_keys(const char *path, const char *const *keys,
     }
     if (in){
         char line[512];
-        while (fgets(line, sizeof line, in)){
+        memset(line, 0, sizeof line);
+        for (; fgets(line, sizeof line, in); memset(line, 0, sizeof line)){
+            /* frame lines the way config_load() does: a line with a NUL or
+             * longer than the buffer is not a setting, copy it through whole */
+            size_t ll = strlen(line);
+            const char *nlp = memchr(line, '\n', sizeof line - 1);
+            size_t got = nlp ? (size_t)(nlp - line) + 1 : 0;
+            if (!nlp){ got = sizeof line - 1; while (got > ll && !line[got-1]) got--; }
+            int raw = got > ll;
+            if (!nlp && got == sizeof line - 1){
+                int ch = fgetc(in);
+                if (ch != EOF){
+                    ungetc(ch, in);
+                    raw = 1;
+                    fwrite(line, 1, got, out);
+                    for (int more = 1; more; ){
+                        memset(line, 0, sizeof line);
+                        if (!fgets(line, sizeof line, in)) break;
+                        const char *np = memchr(line, '\n', sizeof line - 1);
+                        size_t m = np ? (size_t)(np - line) + 1 : sizeof line - 1;
+                        if (!np) while (m > 0 && !line[m-1]) m--;
+                        fwrite(line, 1, m, out);
+                        more = !np;
+                    }
+                    last_nl = 1;
+                    continue;
+                }
+            }
+            if (raw){
+                fwrite(line, 1, got, out);
+                last_nl = got && line[got-1]=='\n';
+                continue;
+            }
             int handled = 0;
             char cpy[512];
             snprintf(cpy, sizeof cpy, "%s", line);

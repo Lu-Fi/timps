@@ -657,6 +657,9 @@ int  config_get_kv(const ms_config *c, const char *key, char *out, size_t cap);
 /* 1 if `key` names a T_STR field. Lets a caller tell an empty value that MEANS
  * something (clear this text) from one that would silently zero a number. */
 int  config_key_is_str(const char *key);
+/* 0 when `key` is an integer/float/hex field and `val` is not a number in
+ * full (e.g. "true", "abc", "3M"); 1 for everything else */
+int  config_val_numeric_ok(const char *key, const char *val);
 /* 1 when the key's table entry carries F_RESTART */
 int  config_key_restart(const char *key);
 /* replace/append "key = value" lines in the config file (atomic, keeps

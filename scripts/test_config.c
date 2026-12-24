@@ -296,6 +296,90 @@ int main(void)
         } else printf("ok   %-46s rc = %d\n", "unreadable config left alone", rc);
     }
 
+    /* the writer frames lines like the loader: a NUL line or a line over the
+     * buffer is copied whole and does not glue or eat the next one */
+    {
+        static const char body[] = "image.hue = 1\0junk\nimage.sharpness = 77\nrecord.dir = /a\n";
+        FILE *f = fopen(g_path, "w");
+        fwrite(body, 1, sizeof body - 1, f);
+        fclose(f);
+        const char *k[] = { "record.dir" }, *v[] = { "/b" };
+        config_write_keys(g_path, k, v, 1);
+        static ms_config c; char got[256] = "";
+        config_load(&c, g_path);
+        config_get_kv(&c, "image.sharpness", got, sizeof got);
+        if (strcmp(got, "77")) { printf("FAIL NUL line glued the next one: sharpness [%s]\n", got); g_fail++; }
+        else printf("ok   %-46s image.sharpness = [%s]\n", "rewrite past a NUL line", got);
+    }
+    {
+        static char body[2048];
+        int o = snprintf(body, sizeof body, "# ");
+        memset(body + o, 'x', 508); o += 508;          /* 510 chars: key hit at the cut */
+        o += snprintf(body + o, sizeof body - (size_t)o,
+                      "record.dir = /zzz\nrecord.name = keep\n");
+        write_conf(body);
+        const char *k[] = { "record.dir" }, *v[] = { "/b" };
+        config_write_keys(g_path, k, v, 1);
+        static ms_config c; char got[256] = "";
+        config_load(&c, g_path);
+        config_get_kv(&c, "record.dir", got, sizeof got);
+        if (strcmp(got, "/b")) { printf("FAIL key after a long comment line: record.dir [%s]\n", got); g_fail++; }
+        else printf("ok   %-46s record.dir = [%s]\n", "rewrite past a long line", got);
+        config_get_kv(&c, "record.name", got, sizeof got);
+        if (strcmp(got, "keep")) { printf("FAIL long line: record.name [%s]\n", got); g_fail++; }
+        else printf("ok   %-46s record.name = [%s]\n", "line after the long one kept", got);
+    }
+    {
+        char big[1200];
+        memset(big, 'y', 1100); big[1100] = 0;
+        char body[1400];
+        snprintf(body, sizeof body, "# %s\nrecord.dir = /a\n", big);
+        write_conf(body);
+        const char *k[] = { "record.dir" }, *v[] = { "/b" };
+        config_write_keys(g_path, k, v, 1);
+        FILE *f = fopen(g_path, "r");
+        char line[1400]; int lines = 0, long_ok = 0;
+        while (fgets(line, sizeof line, f)){ lines++; if (!strncmp(line, "# yyy", 5) && strlen(line) == 1103) long_ok = 1; }
+        fclose(f);
+        if (!long_ok || lines != 2) { printf("FAIL 1100-char comment not copied intact (%d lines)\n", lines); g_fail++; }
+        else printf("ok   %-46s %d lines\n", "1100-char comment copied intact", lines);
+    }
+
+    /* alias lines of videoN / osdS.N / privacyS.N keys are replaced in place */
+    {
+        write_conf("video0.rc_mode = cbr\nvideo0.mode = smart\n"
+                   "osd0.0.color = 1\nosd0.0.font_color = 2\n");
+        const char *k[] = { "video0.rc_mode", "osd0.0.font_color" };
+        const char *v[] = { "vbr", "7" };
+        config_write_keys(g_path, k, v, 2);
+        static ms_config c; char got[256] = "";
+        config_load(&c, g_path);
+        config_get_kv(&c, "video0.rc_mode", got, sizeof got);
+        if (strcmp(got, "vbr")) { printf("FAIL video alias line reverted rc_mode: [%s]\n", got); g_fail++; }
+        else printf("ok   %-46s video0.rc_mode = [%s]\n", "video alias line replaced", got);
+        config_get_kv(&c, "osd0.0.font_color", got, sizeof got);
+        if (strcmp(got, "0x00000007")) { printf("FAIL osd alias line reverted font_color: [%s]\n", got); g_fail++; }
+        else printf("ok   %-46s osd0.0.font_color = [%s]\n", "osd alias line replaced", got);
+    }
+
+    /* POST values for number fields must be numbers */
+    {
+        static const struct { const char *key, *val; int want; } nv[] = {
+            { "image.brightness", "90", 1 }, { "image.brightness", " 90 ", 1 },
+            { "image.brightness", "-5", 1 }, { "image.brightness", "0x10", 1 },
+            { "image.brightness", "12.0", 1 }, { "image.brightness", "true", 0 },
+            { "image.brightness", "abc", 0 }, { "image.brightness", "1e2", 0 },
+            { "image.brightness", "3M", 0 }, { "image.brightness", " ", 0 },
+            { "video0.fps", "auto", 0 }, { "video0.fps", "25", 1 },
+            { "record.dir", "abc", 1 }, { "nosuch.key", "abc", 1 },
+        };
+        for (size_t i = 0; i < sizeof nv / sizeof nv[0]; i++) {
+            int got = config_val_numeric_ok(nv[i].key, nv[i].val);
+            if (got != nv[i].want) { printf("FAIL numeric_ok(%s, [%s]) = %d\n", nv[i].key, nv[i].val, got); g_fail++; }
+            else printf("ok   %-46s numeric_ok(%s, [%s]) = %d\n", "numeric value check", nv[i].key, nv[i].val, got);
+        }
+    }
+
     if (g_fail){ printf("\n%d config parser test(s) FAILED\n", g_fail); return 1; }
     printf("\nall config parser tests passed\n");
     return 0;
