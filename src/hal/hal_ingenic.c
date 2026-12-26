@@ -5593,6 +5593,10 @@ static void *audio_thread(void *arg)
 static int g_isp_flip_kick_pending = 0;
 /* ROI streams / FrontCrop touched by the current request (ing_control_commit) */
 static unsigned g_roi_pending;
+/* privacy zones touched by the current request, bit s*MS_MAX_PRIVACY+n: x and
+ * y arrive as separate keys, a zone moved key by key leaves frames where
+ * neither the old nor the new place is covered (Lu-Fi/openimp#2510) */
+static unsigned g_privacy_pending;
 #if FCROP_LIVE
 static int g_fcrop_pending;
 #endif
@@ -6029,12 +6033,12 @@ static int ing_control(const char *key, const char *val)
         return 1;
     }
 
-    /* privacy<S>.<N>.* cover masks: config (g_cfg) already updated -> re-apply
-     * the region LIVE (create/show/hide/move) on that stream */
+    /* privacy<S>.<N>.* cover masks: config (g_cfg) already updated -> the
+     * region is re-applied LIVE once per request in ing_control_commit() */
     if (!strncmp(key,"privacy",7) && key[7]>='0' && key[7]<'0'+MS_MAX_VSTREAM &&
         key[8]=='.' && key[9]>='0' && key[9]<'0'+MS_MAX_PRIVACY && key[10]=='.'){
         int s = key[7]-'0';
-        imp_osd_privacy_apply(s, key[9]-'0');
+        g_privacy_pending |= 1u << (s*MS_MAX_PRIVACY + (key[9]-'0'));
         /* privacy zones are excluded from the IVS motion grid (they share the
          * FrameSource with the cover, which would otherwise trip motion). If this
          * region is on the monitored stream and motion is running, rebuild the
@@ -6071,6 +6075,11 @@ static int ing_control(const char *key, const char *val)
  * this is a no-op. */
 static void ing_control_commit(void)
 {
+    for (int s = 0; s < MS_MAX_VSTREAM; s++)
+        for (int n = 0; n < MS_MAX_PRIVACY; n++)
+            if (g_privacy_pending & (1u << (s*MS_MAX_PRIVACY + n)))
+                imp_osd_privacy_apply(s, n);
+    g_privacy_pending = 0;
     if (g_motion_resync_pending){
         g_motion_resync_pending = 0;
         g_motion_sense_pending = 0;     /* the full rebuild re-applies sensitivity too */

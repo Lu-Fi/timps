@@ -104,6 +104,11 @@ semantic versioning.
   `record.dir`.
 - Day/night: re-enabling `daynight.enabled` clears the Idle-Dark hook
   verdict; the idle linger counts from each night entry.
+- Privacy masks: a POST that moves a zone (x and y, or the size or
+  `enabled` together with the position) is applied once at the end of the
+  request. Before, each key was applied on its own and 2-9 frames showed the
+  zone at the new x and the old y, leaving parts of both places uncovered
+  (Lu-Fi/openimp#2510).
 - `build.sh` refuses to reset a dependency directory that is not its own git
   clone (it could `git reset --hard` the timps checkout).
 
