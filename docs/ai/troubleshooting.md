@@ -666,7 +666,7 @@ rockier; a reboot is the reliable cure.
 
 | Log | Meaning |
 | --- | --- |
-| `chnN: AU exceeds max buffer (need=…, max=…, packCount=…) - dropping frame (N dropped so far)` | One access unit was bigger than the assembly buffer. The buffer is sized from the stream resolution between `MS_AU_BUF_MIN` (128 KB) and `MS_AU_BUF_MAX` (1 MB). |
+| `chnN: AU exceeds max buffer (need=…, max=…, packCount=…) - dropping frame (N dropped so far)` | One access unit was bigger than the assembly buffer. The buffer is sized from the stream resolution between `MS_AU_BUF_MIN` (128 KB) and `MS_AU_BUF_MAX` (1 MB; 2 MiB + 64 KiB on T23 builds). The dropped frame is not replaced: P-frames after it decode blocky until the next scheduled IDR. Usual causes: a bitrate far too high for the fps (see below) or `rc_mode = fixqp` with a very low `qp` (T20 1080p at `qp = 1` passes 1 MiB, Lu-Fi/openimp#2414); raise `qp` / `min_qp` or lower `bitrate`. The limit is deliberate: such streams are tens of MB/s, which no client or Wi-Fi link carries. |
 | `chnN: AU assembly overflow (cap=…, need=…)` / `chnN: no memory for AU packet` | Same family; the latter is genuine OOM. |
 | `chnN: JPEG exceeds max buffer` / `JPEG assembly overflow` / `no memory for JPEG packet` | Same for the JPEG channel (`MS_JPEG_BUF_MIN` 96 KB … `MS_JPEG_BUF_MAX` 1 MB). |
 | `jpeg chnN: empty stream (packCount=…) - dropping frame` | The SDK returned a zero-pack stream. |
@@ -2944,7 +2944,7 @@ curl -s -X POST -H "X-Timps-Token: $T" http://<cam>:8880/control \
 | `jpeg chn%d: no frame %d ms after start - recycling the %s (%d/%d)` | W | The JPEG cold-start recovery (`MS_JPEG_COLD_STALL_US`): `framesource`, or `encoder (framesource kept alive)` with the keepalive on. | §2.2 |
 | `jpeg chn%d: %d forced-recovery cycles without a frame - giving up on this channel` | E | **JPEG only** is disabled; video survives. | Restart to get snapshots back. |
 | `chn%d: GetStream failed after PollingStream OK (#%d)` / `jpeg chn%d: GetStream failed after PollingStream OK (#%d)` | W | Transient SDK hiccup; 1st and every 20th of a streak. | Ignore unless constant. |
-| `chn%d: AU exceeds max buffer (need=%zu, max=%d, packCount=%u) - dropping frame (%u dropped so far)` | W | An access unit over `MS_AU_BUF_MAX` (1 MB; 2 MiB + 64 KiB on T23 builds). Deliberately **no** IDR is forced — that was the historical permanent-stall bug. | §2.3. On T23 at 1080p this is expected at stock defaults; the proven lever is raising `video0.min_qp`. |
+| `chn%d: AU exceeds max buffer (need=%zu, max=%d, packCount=%u) - dropping frame (%u dropped so far)` | W | An access unit over `MS_AU_BUF_MAX` (1 MB; 2 MiB + 64 KiB on T23 builds). Deliberately **no** IDR is forced — that was the historical permanent-stall bug. | §2.3. On T23 at 1080p this is expected at stock defaults; the proven lever is raising `video0.min_qp`. Under `fixqp`: raise `videoN.qp`. |
 | `chn%d: no memory for AU packet (need=%zu) - dropping frame` / `chn%d: AU assembly overflow (cap=%zu, need=%zu, packCount=%u) - dropping frame` | W | OOM / assembly overflow. | §5.5 |
 | `chn%d: JPEG exceeds max buffer (need=%zu, max=%d) - dropping frame` / `chn%d: no memory for JPEG packet (need=%zu) - dropping frame` / `chn%d: JPEG assembly overflow (cap=%zu, need=%zu) - dropping frame` | W | Same for JPEG (`MS_JPEG_BUF_MAX` 1 MB). | |
 | `jpeg chn%d: empty stream (packCount=%u) - dropping frame (%d)` | W | The SDK returned a zero-pack stream. | |
