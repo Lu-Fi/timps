@@ -528,7 +528,16 @@ static void refresh_text(osd_stream *s, osd_region *rg)
     osd_fold_alpha(bgra, w, h, it.transparency);
 #endif
     a.data.picData.pData=bgra;
-    IMP_OSD_SetRgnAttr(rg->rgn, &a);
+    if (IMP_OSD_SetRgnAttr(rg->rgn, &a) != 0){
+        static ms_ratelog rl = MS_RATELOG_INIT;
+        unsigned muted;
+        if (ms_ratelog_due(&rl, &muted))
+            LOGW(MOD,"osd s%d i%d: IMP_OSD_SetRgnAttr failed - keeping the previous picture (+%u)",
+                 s->si, rg->item, muted);
+        free(bgra);   /* libimp still shows rg->buf, which stays */
+        osd_text_failed(rg, txt, now + 10*1000000LL);
+        return;
+    }
     strncpy(rg->last, txt, sizeof rg->last - 1); rg->last[sizeof rg->last - 1]=0;  /* L-3 */
     osd_retire(rg, bgra);   /* keep replaced buffers alive for in-flight frames */
 }
@@ -574,7 +583,11 @@ static void setup_logo(osd_stream *s, osd_region *rg)
     osd_fold_alpha(b, lw, lh, it.transparency);
 #endif
     a.data.picData.pData=b;
-    IMP_OSD_SetRgnAttr(rg->rgn, &a);
+    if (IMP_OSD_SetRgnAttr(rg->rgn, &a) != 0){
+        LOGW(MOD,"osd s%d i%d: IMP_OSD_SetRgnAttr failed - keeping the previous picture", s->si, rg->item);
+        free(b);
+        return;
+    }
     osd_retire(rg, b);   /* keep replaced buffers alive for in-flight frames */
 }
 

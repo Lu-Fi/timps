@@ -1,0 +1,79 @@
+# Host checks that need no camera: the host test suite, the WebRTC/WebTorrent
+# sim tests against a host mbedTLS, and a compile-only build of the camera
+# binary for every PLATFORM with the vendored IMP headers. No MIPS toolchain,
+# so nothing here links or runs the camera binary.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MBEDTLS_PREFIX: ${{ github.workspace }}/.mbedtls
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends curl python3-cryptography
+      - name: sim build (warnings)
+        run: |
+          make -s sim 2>&1 | tee sim.log
+          grep 'warning:' sim.log | sed 's/^/::warning::/' || true
+      - run: scripts/ci-host-tests.sh
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-test-logs
+          path: ci-logs/
+
+  webrtc-sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake curl ffmpeg openssl python3-cryptography
+      - uses: actions/cache@v4
+        id: mbedtls
+        with:
+          path: .mbedtls
+          key: mbedtls-3.6.7-srtp-threading-${{ runner.os }}-${{ hashFiles('scripts/ci-mbedtls.sh') }}
+      - if: steps.mbedtls.outputs.cache-hit != 'true'
+        run: scripts/ci-mbedtls.sh "$MBEDTLS_PREFIX"
+      - run: make -s test-wt-e2e MBEDTLS_INC="$MBEDTLS_PREFIX/include" MBEDTLS_LIB="$MBEDTLS_PREFIX/lib"
+      # the sim's speaker writes to a file (TIMPS_SIM_AO); nothing is played
+      - run: make -s test-wt-talk MBEDTLS_INC="$MBEDTLS_PREFIX/include" MBEDTLS_LIB="$MBEDTLS_PREFIX/lib"
+
+  compile-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [T10, T20, T21, T23, T30, T31, T32, T33, T40, T41, C100]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake curl libsrt-openssl-dev libopus-dev libopusfile-dev
+      - uses: actions/cache@v4
+        id: mbedtls
+        with:
+          path: .mbedtls
+          key: mbedtls-3.6.7-srtp-threading-${{ runner.os }}-${{ hashFiles('scripts/ci-mbedtls.sh') }}
+      - if: steps.mbedtls.outputs.cache-hit != 'true'
+        run: scripts/ci-mbedtls.sh "$MBEDTLS_PREFIX"
+      - run: scripts/ci-compile-check.sh ${{ matrix.platform }} "$MBEDTLS_PREFIX/include"

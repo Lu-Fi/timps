@@ -389,7 +389,7 @@ hole-punch checks to the viewer's candidates.
   the other stream when that one is not a running H.264 stream. No H.265.
 - Audio is PCMU from `audio.codec2 = pcmu` (the WebRTC default) or
   `audio.codec = pcmu`; `audio.codec = pcma` gives video only.
-- Talk-back (unreleased) only with `webtorrent.talk = 1` (default `0`; `0`
+- Talk-back (since v1.15.0) only with `webtorrent.talk = 1` (default `0`; `0`
   also stops it on running sessions), a build with the backchannel,
   `audio.backchannel = 1` at boot and the speaker on: the viewer
   page then shows its Talk button and the viewer's microphone goes to the

@@ -1,0 +1,40 @@
+# The day/night replay families (scripts/dn-families): 87 scene x camera pairs
+# through the time-scaled sim. Long (15+ min), so only when the engine or its
+# inputs change, or by hand. A single "driver starved" failure under load is a
+# known harness flake: rerun that family alone (run.py --only <family>).
+name: dn-replay
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/daynight*'
+      - 'src/hal/hal_sim.c'
+      - 'src/util.c'
+      - 'scripts/dn-families/**'
+      - 'scripts/dn-replay.py'
+      - '.github/workflows/dn-replay.yml'
+  pull_request:
+    paths:
+      - 'src/daynight*'
+      - 'src/hal/hal_sim.c'
+      - 'src/util.c'
+      - 'scripts/dn-families/**'
+      - 'scripts/dn-replay.py'
+      - '.github/workflows/dn-replay.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dn-replay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test-dn-replay DN_JOBS=4

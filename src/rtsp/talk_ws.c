@@ -238,7 +238,13 @@ void talk_ws_serve(int fd, void *tls, const char *head, int head_len,
             /* one mu-law byte per sample; plen <= WS_MAX_PAYLOAD == |pcm| */
             g711_ulaw_decode(payload, plen, pcm);
 
-            if (bc_feed_pcm(&wsc, pcm, (int)plen, rate)) {
+            int fed = bc_feed_pcm(&wsc, pcm, (int)plen, rate);
+            if (fed < 0) {
+                LOGW(MOD, "speaker unavailable - closing");
+                ws_send_close(&io, WS_CLOSE_INTERNAL, "speaker unavailable");
+                break;
+            }
+            if (fed) {
                 nframes++;
                 nlost = 0;
             } else if (++nlost >= TALK_MAX_LOST) {

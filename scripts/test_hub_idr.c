@@ -45,7 +45,11 @@ static void ck_eq(long got, long want, const char *what)
 }
 
 static int g_idr[MS_MAX_VSTREAM];
-static void idr_cb(int src) { if ((unsigned)src < MS_MAX_VSTREAM) g_idr[src]++; }
+static int64_t g_idr_t[MS_MAX_VSTREAM];
+static void idr_cb(int src)
+{
+    if ((unsigned)src < MS_MAX_VSTREAM) { g_idr[src]++; g_idr_t[src] = ms_now_us(); }
+}
 
 /* a publish the hub will accept: no subscribers needed, the per-frame
  * bookkeeping (and hub_tick) runs before the subscriber snapshot */
@@ -54,6 +58,13 @@ static void publish(int src, int keyframe)
     static const uint8_t au[8] = { 0,0,0,1, 0x65, 0x11, 0x22, 0x33 };
     hub_publish(src, au, sizeof au, ms_now_us(), keyframe,
                 MS_MEDIA_VIDEO, ms_now_us());
+}
+
+/* end any recovery backoff and pending request left by an earlier case */
+static void settle(void)
+{
+    usleep(HUB_IDR_STORM_US + HUB_IDR_RECOVERY_MAX_US + 20000);
+    for (int i = 0; i < MS_MAX_VSTREAM; i++) publish(i, 1);
 }
 
 /* A drop burst asks for recovery once per still-queued packet of the headless
@@ -101,7 +112,7 @@ static void t_cancel_is_per_stream(void)
 {
     const int a = 0, b = 1;
     cur = "cancellation is per stream";
-    usleep(HUB_IDR_RECOVERY_MIN_US * 2);   /* clear both streams' rate limits */
+    settle();
     int base_a = g_idr[a], base_b = g_idr[b];
     ck_eq(hub_request_idr_recovery(b), 1, "stream b requests recovery");
     ck_eq(hub_request_idr_recovery(b), 0, "and coalesces the next one");
@@ -187,7 +198,7 @@ static void t_warmup_flood_bounded(void)
 {
     const int src = 1;
     cur = "cold hub: a warm-up flood is bounded";
-    usleep(HUB_IDR_RECOVERY_MIN_US * 2);
+    settle();
     hub_set_video_params(src, MS_VC_H264, 640, 480, 15);
     int base = g_idr[src];
     for (int i = 0; i < 10; i++) hub_request_idr_warmup(src);
@@ -267,6 +278,67 @@ static void t_stalled_consumer_counted(void)
     fanqueue_free(&u);
 }
 
+/* #1611: on a link that keeps overflowing, back-to-back recovery IDRs double
+ * the interval (up to HUB_IDR_RECOVERY_MAX_US); a quiet spell resets it. */
+static void t_recovery_backoff(void)
+{
+    const int src = 0;
+    cur = "recovery backoff";
+    usleep(HUB_IDR_STORM_US + HUB_IDR_RECOVERY_MAX_US + 20000);   /* quiet: reset */
+    publish(src, 1);                                  /* clears any pending request */
+    int base = g_idr[src];
+    ck_eq(hub_request_idr_recovery(src), 1, "first recovery after a quiet spell is issued");
+    usleep(HUB_IDR_RECOVERY_MIN_US + 10000);
+    ck_eq(hub_request_idr_recovery(src), 1, "one interval later: issued, interval doubles");
+    usleep(HUB_IDR_RECOVERY_MIN_US + 10000);
+    ck_eq(hub_request_idr_recovery(src), 0, "one base interval later: deferred now");
+    publish(src, 1);                                  /* natural keyframe cancels it */
+    usleep(HUB_IDR_RECOVERY_MIN_US * 2 + 10000);
+    ck_eq(hub_request_idr_recovery(src), 1, "after the doubled interval: issued");
+    ck_eq(g_idr[src] - base, 3, "three IDRs forced");
+    usleep(HUB_IDR_STORM_US + HUB_IDR_RECOVERY_MAX_US + 20000);
+    ck_eq(hub_request_idr_recovery(src), 1, "after a quiet spell: issued");
+    usleep(HUB_IDR_RECOVERY_MIN_US + 10000);
+    ck_eq(hub_request_idr_recovery(src), 1, "and the base interval applies again");
+}
+
+/* A steady overflow: every request after the first coalesces and is issued by
+ * hub_tick(). Those grants must drive the backoff too (review 2026-12-24). */
+static void t_recovery_backoff_tick(void)
+{
+    const int src = 0;
+    cur = "recovery backoff via hub_tick";
+    settle();
+    int base = g_idr[src];
+    int64_t t0 = ms_now_us(), prev = 0, gap = 0;
+    int seen = base;
+    while (ms_now_us() - t0 < 1000000) {
+        hub_request_idr_recovery(src);
+        publish(src, 0);
+        if (g_idr[src] != seen) {
+            if (prev) gap = g_idr_t[src] - prev;
+            prev = g_idr_t[src];
+            seen = g_idr[src];
+        }
+        usleep(5000);
+    }
+    int n = g_idr[src] - base;
+    ck_eq(n >= 5 && n <= 8, 1, "a 1 s storm forces 5..8 IDRs, not one per base interval");
+    ck_eq(gap >= HUB_IDR_RECOVERY_MAX_US - 10000, 1, "the interval reaches the maximum");
+}
+
+/* the dedicated jpeg.* channel cannot draw privacy masks (review 2026-12-24) */
+static void t_jpeg_src_privacy(void)
+{
+    static ms_config c;
+    cur = "dedicated JPEG source vs privacy masks";
+    memset(&c, 0, sizeof c);
+    c.jpeg.enabled = 1;
+    ck_eq(hub_pick_jpeg_src(&c, -1, 0), HUB_JPEG_SRC, "no mask: dedicated channel");
+    c.privacy[1][2].enabled = 1;
+    ck_eq(hub_pick_jpeg_src(&c, -1, 0), -1, "a mask on any stream: not the dedicated channel");
+}
+
 int main(void)
 {
     printf("hub shared IDR clock\n\n");
@@ -283,6 +355,9 @@ int main(void)
     t_warmup_flood_bounded();
     t_encoder_start_one_idr();
     t_stalled_consumer_counted();
+    t_recovery_backoff();
+    t_recovery_backoff_tick();
+    t_jpeg_src_privacy();
 
     printf("\n%d/%d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;

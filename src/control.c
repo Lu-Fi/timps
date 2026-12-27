@@ -78,6 +78,28 @@
  * directory another way (it is a plain filesystem path) - listing it here is a
  * convenience for the WebUI test-sound picker, which only needs a workable set. */
 #define SOUNDS_LIST_MAX 96
+/* and a byte budget: a name may be 255 bytes */
+#define SOUNDS_LIST_BYTES 3072
+
+/* 1 when s is well-formed UTF-8 (no overlongs, surrogates or > U+10FFFF) */
+static int utf8_ok(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p){
+        if (*p < 0x80){ p++; continue; }
+        int n = *p >= 0xF0 ? 3 : *p >= 0xE0 ? 2 : *p >= 0xC2 ? 1 : 0;
+        if (!n || *p > 0xF4) return 0;
+        unsigned cp = *p & (0x3F >> n);
+        for (int i = 1; i <= n; i++){
+            if ((p[i] & 0xC0) != 0x80) return 0;
+            cp = (cp << 6) | (p[i] & 0x3F);
+        }
+        if ((n == 2 && (cp < 0x800 || (cp >= 0xD800 && cp < 0xE000))) ||
+            (n == 3 && (cp < 0x10000 || cp > 0x10FFFF))) return 0;
+        p += n + 1;
+    }
+    return 1;
+}
 
 /* Resolve a test-sound name to its full path under SOUNDS_DIR, rejecting path
  * traversal and anything that is not a regular file actually present there
@@ -155,7 +177,8 @@ static void sounds_cache_refresh(void)
         int bad = 0;
         for (const char *q = nm; *q; q++)
             if (*q=='"' || *q=='\\' || (unsigned char)*q < 0x20){ bad = 1; break; }
-        if (bad) continue;
+        if (bad || !utf8_ok(nm)) continue;
+        if (g_sounds.len + l + 3 > SOUNDS_LIST_BYTES) break;
         char pp[300]; struct stat st;
         snprintf(pp,sizeof pp,"%s/%s",SOUNDS_DIR,nm);
         if (stat(pp,&st)!=0 || !S_ISREG(st.st_mode)) continue;
@@ -499,9 +522,34 @@ static int dn_auto_on(void)
 #endif
 }
 
+static int pend_has(const char *k);
+
+/* live in g_cfg after a persist:false POST, not in the file; under apply_mu.
+ * A later POST of the same value still has to write it. */
+static char g_nowr[CTRL_MAX_CHG][40];
+static int  g_nowr_n;
+
+static int nowr_find(const char *k)
+{
+    for (int i = 0; i < g_nowr_n; i++) if (!strcmp(g_nowr[i], k)) return i;
+    return -1;
+}
+
+static void nowr_drop(const char *k)
+{
+    int i = nowr_find(k);
+    if (i >= 0) memmove(g_nowr[i], g_nowr[i+1], (size_t)(--g_nowr_n - i) * sizeof g_nowr[0]);
+}
+
 static void chg_add(ctrl_scratch_t *sc, ctrl_changes *ch, const char *key, const char *val)
 {
-    if (sc->no_write){ sc->nopersist++; return; }
+    if (sc->no_write){
+        sc->nopersist++;
+        if (nowr_find(key) < 0 && g_nowr_n < CTRL_MAX_CHG)
+            snprintf(g_nowr[g_nowr_n++], sizeof g_nowr[0], "%s", key);
+        return;
+    }
+    nowr_drop(key);
     for (int i = 0; i < ch->n; i++)
         if (!strcmp(ch->key[i], key)) {
             snprintf(ch->val[i], sizeof ch->val[0], "%s", val);
@@ -540,6 +588,12 @@ static void timps_apply_setting(ctrl_scratch_t *sc, ctrl_changes *ch, const char
     }
     if (!raw[0] && !config_key_is_str(key)){
         LOGD(MOD,"ignoring empty %s (only string fields can be cleared)", key);
+        sc->rej++;
+        err_add(sc, key, ERR_VALUE_INVALID);
+        return;
+    }
+    if (!config_val_numeric_ok(key, raw)){
+        LOGD(MOD,"ignoring %s = '%s' (not a number)", key, raw);
         sc->rej++;
         err_add(sc, key, ERR_VALUE_INVALID);
         return;
@@ -612,6 +666,12 @@ static void timps_apply_setting(ctrl_scratch_t *sc, ctrl_changes *ch, const char
             LOGD(MOD,"re-applied %s = %s to HAL (unchanged, not persisted)", key, out);
         } else
             LOGD(MOD,"unchanged %s = %s (skipped)", key, out);
+        /* the file may not hold this value yet: a failed or withheld write */
+        if (!(dn_auto_on() && !strcmp(key,"image.running_mode")) &&
+            (pend_has(key) || nowr_find(key) >= 0)){
+            chg_add(sc, ch, key, out);
+            LOGD(MOD,"%s = %s is not in the file yet, writing it", key, out);
+        }
         return;
     }
 
@@ -813,6 +873,25 @@ static void ign_scan(ctrl_scratch_t *sc, const char *prefix, const char *s, cons
  * by this mutex. It is orthogonal to config_str_lock (which guards individual
  * writes against background READERS); this guards apply-vs-apply. */
 static pthread_mutex_t apply_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static int64_t mono_us(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+/* 0 = locked. A timedlock deadline is CLOCK_REALTIME, which an NTP step moves
+ * by months; poll against the monotonic clock instead. */
+static int apply_lock_ms(int timeout_ms)
+{
+    int64_t end = mono_us() + (int64_t)timeout_ms * 1000;
+    while (pthread_mutex_trylock(&apply_mu) != 0){
+        if (mono_us() >= end) return -1;
+        usleep(2000);
+    }
+    return 0;
+}
 static volatile int    g_ctl_closing;
 /* a POST waits this long for apply_mu, then answers 503 busy */
 #ifndef CTL_LOCK_S
@@ -898,10 +977,7 @@ static volatile int g_apply_stuck;   /* control_quiesce() already waited in vain
 void control_persist_flush(void)
 {
     if (g_apply_stuck) return;
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += 1;
-    if (pthread_mutex_timedlock(&apply_mu, &ts) != 0) {
+    if (apply_lock_ms(1000) != 0) {
         if (g_pend_n) LOGW(MOD,"%d pending setting(s) not saved: a /control POST is stuck", g_pend_n);
         return;
     }
@@ -915,12 +991,7 @@ void control_response_end(void)   { __atomic_sub_fetch(&g_ctl_resp_inflight, 1, 
 void control_quiesce(int timeout_ms)
 {
     g_ctl_closing = 1;
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec  += timeout_ms / 1000;
-    ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
-    if (ts.tv_nsec >= 1000000000L){ ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-    if (pthread_mutex_timedlock(&apply_mu, &ts) == 0) {
+    if (apply_lock_ms(timeout_ms) == 0) {
         pend_flush();
         pthread_mutex_unlock(&apply_mu);
     } else {
@@ -933,14 +1004,9 @@ void control_quiesce(int timeout_ms)
      * close every open connection right after this returns. One extra
      * second, bounded, so that write is not cut off underneath a change
      * that already landed and persisted (see control_response_begin()). */
-    struct timespec deadline;
-    clock_gettime(CLOCK_REALTIME, &deadline);
-    deadline.tv_sec += 1;
+    int64_t deadline = mono_us() + 1000000;
     while (__atomic_load_n(&g_ctl_resp_inflight, __ATOMIC_SEQ_CST) > 0){
-        struct timespec now;
-        clock_gettime(CLOCK_REALTIME, &now);
-        if (now.tv_sec > deadline.tv_sec ||
-            (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec)){
+        if (mono_us() >= deadline){
             LOGW(MOD,"a /control response was still being written at shutdown");
             break;
         }
@@ -972,10 +1038,7 @@ int control_apply_json(const char *json, ctrl_result *res)
     /* hub_control()/hub_control_commit() still run after each field's
      * config_str_unlock(); see apply_mu above. */
     {
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_sec += CTL_LOCK_S;
-        if (pthread_mutex_timedlock(&apply_mu, &ts) != 0) {
+        if (apply_lock_ms(CTL_LOCK_S * 1000) != 0) {
             static ms_ratelog rl = MS_RATELOG_INIT;
             unsigned muted;
             if (ms_ratelog_due(&rl, &muted))
@@ -1069,9 +1132,13 @@ int control_apply_json(const char *json, ctrl_result *res)
             char full[320], line[400];
             if (sound_path(v, full, sizeof full)){
                 snprintf(line, sizeof line, "PLAY url=%s", full);
-                speaker_play_line(line);
-                LOGI(MOD,"speaker play %s", full);
-                sc.acc++;
+                if (speaker_play_line(line) == 0){
+                    LOGI(MOD,"speaker play %s", full);
+                    sc.acc++;
+                } else {
+                    LOGW(MOD,"speaker play: could not queue '%s'", v);
+                    sc.rej++;
+                }
             } else { LOGW(MOD,"speaker play: rejected '%s'", v); sc.rej++; }
         } else if (have_stop){
             sc.acc++;   /* "stop":false etc. - recognised, deliberately a no-op */
@@ -1175,8 +1242,11 @@ int control_apply_json(const char *json, ctrl_result *res)
             if (!strcmp(v,"auto")||!strcmp(v,"schedule")||
                 !strcmp(v,"sensor")||!strcmp(v,"time")||!strcmp(v,"sun"))
                 timps_apply_setting(&sc, ch, "daynight.mode", v);
-            else
+            else {
                 LOGW(MOD,"ignoring daynight.mode = '%s' (not auto/schedule)", v);
+                sc.rej++;
+                err_add(&sc, "daynight.mode", ERR_VALUE_INVALID);
+            }
         }
         int ndn; const cfg_field *dn_tbl = cfg_fields_daynight(&ndn);
         {   /* {"daynight":{"probe":1}} -> run a silent IR probe on the next
@@ -1341,8 +1411,8 @@ int control_apply_json(const char *json, ctrl_result *res)
         }
     }
 
-    /* sensor: {"sensor":{"model":"gc2053","fps":25,...}} -> sensor.*
-     * (persist-only, applied at the next ISP init) */
+    /* sensor: {"sensor":{"fps":25,"width":..,...}} -> sensor.* (fps live,
+     * the rest at the next ISP init; model/i2c_addr are file-only) */
     sb = find_obj(jb, je, "sensor", &se);
     if (sb){
         int nsen; const cfg_field *sen_tbl = cfg_fields_sensor(&nsen);

@@ -65,7 +65,9 @@ int main(void)
     CK(ms_presync_recent(fake), "a file of this run counts as recent before sync");
     CK(!ms_presync_recent(fake - 3600), "an older file does not");
 
+    CK(ms_presync_age_valid(), "before any step the age of this run's files is valid");
     g_shift = 0;                              /* NTP steps the clock +30 days */
+    CK(!ms_presync_age_valid(), "a visible step ends it before the check ran");
     time_t real = time(NULL);
     mk(c, real); ms_presync_note(c);          /* written after the step */
     usleep(1100 * 1000);                      /* past the 1 s check throttle */

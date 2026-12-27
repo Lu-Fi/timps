@@ -657,6 +657,9 @@ int  config_get_kv(const ms_config *c, const char *key, char *out, size_t cap);
 /* 1 if `key` names a T_STR field. Lets a caller tell an empty value that MEANS
  * something (clear this text) from one that would silently zero a number. */
 int  config_key_is_str(const char *key);
+/* 0 when `key` is an integer/float/hex field and `val` is not a number in
+ * full (e.g. "true", "abc", "3M"); 1 for everything else */
+int  config_val_numeric_ok(const char *key, const char *val);
 /* 1 when the key's table entry carries F_RESTART */
 int  config_key_restart(const char *key);
 /* replace/append "key = value" lines in the config file (atomic, keeps
@@ -767,6 +770,9 @@ const cfg_field *cfg_fields_daynight(int *n);
 const cfg_field *cfg_fields_general(int *n);
 const cfg_field *cfg_fields_video(int *n);     /* one videoN stream */
 const cfg_field *cfg_fields_privacy(int *n);   /* one privacy region */
+/* 1 if any stream has an enabled privacy region (the dedicated jpeg.* channel
+ * has no OSD group and cannot draw them) */
+int config_privacy_any(const ms_config *cfg);
 const cfg_field *cfg_fields_roi(int *n);       /* one encoder ROI region */
 #ifdef USE_WEBTORRENT
 const cfg_field *cfg_fields_webtorrent(int *n);

@@ -341,6 +341,7 @@ typedef struct {
     int          snapshot;   /* periodic file snapshot (dedicated chn only) */
     int          has_thr;    /* pthread_create succeeded: join in stop (M8) */
     int64_t      last_snapshot_us; /* ms_now_us() of the last file write (M8) */
+    int          priv_held;        /* frames withheld for privacy masks, logged */
     unsigned     reused, reuse_skipped; /* OpenIMP_Encoder_StreamIsReused */
     volatile int run, active;
     pthread_t    thr;
@@ -1565,10 +1566,11 @@ static void fcrop_recycle_now(void)
 /* Encode thread: the deferred window needs one Disable+Enable, also on a
  * kept framesource. Encoder stopped around it, as device-tested on T41 ch0
  * (10 cycles, open-tx-isp 95f86744); everywhere else keepalive avoids edges. */
-static void fcrop_az_cycle(vchan *vc, int receiving)
+static void fcrop_az_cycle(vchan *vc, int *receivingp)
 {
     int ch = vc->chn;
     unsigned b = 1u << ch;
+    int receiving = *receivingp;
     vc->az_cycle = 0;
     if (receiving) IMP_Encoder_StopRecvPic(ch);
     pthread_mutex_lock(&g_fs_mtx);
@@ -1584,6 +1586,9 @@ static void fcrop_az_cycle(vchan *vc, int receiving)
         vc->idr_req = 0;
         IMP_Encoder_RequestIDR(ch);
         hub_note_forced_idr(ch);
+    } else if (receiving) {
+        fs_unuse(ch);   /* the loop's !receiving path fs_use()s again */
+        *receivingp = 0;
     }
     if (rc == 0) {
         __atomic_and_fetch(&g_az_stale, ~b, __ATOMIC_RELAXED);
@@ -3904,7 +3909,7 @@ static void *video_thread(void *arg)
 #endif
     while (vc->run) {
 #ifdef FCROP_AUTOZOOM
-        if (vc->az_cycle) fcrop_az_cycle(vc, receiving);
+        if (vc->az_cycle) fcrop_az_cycle(vc, &receiving);
 #endif
         /* on-demand: encode while there are consumers. The hub subscriber
          * count is the truth source (level, not edge), so a racing stale
@@ -4466,6 +4471,26 @@ static void *jpeg_thread(void *arg)
             int64_t age = IMP_System_GetTimeStamp() - jhw;
             if (age > 0 && age < 2000000) pk->cap_age_us = (int32_t)age;
         }
+        /* no OSD group on the dedicated channel: never hand out a frame the
+         * privacy masks do not cover */
+        if (jc->src == HUB_JPEG_SRC && config_privacy_any(g_hcfg)) {
+            if (!jc->priv_held) {
+                LOGW(MOD,"jpeg chn%d: privacy masks set - dedicated JPEG channel "
+                         "withheld (use videoN.jpeg)", jc->chn);
+                jc->priv_held = 1;
+                /* the last snapshot file predates the masks */
+                if (snap_configured) {
+                    char path[128];
+                    config_str_lock();
+                    snprintf(path, sizeof path, "%s", g_hcfg->jpeg.snapshot_path);
+                    config_str_unlock();
+                    unlink(path);
+                }
+            }
+            pkt_unref(pk);
+            continue;
+        }
+        jc->priv_held = 0;
         if (snap_configured &&
             pub_now - jc->last_snapshot_us >= MS_SNAPSHOT_INTERVAL_US) {
             /* copy the path under config_str_lock, then do the (blocking)
@@ -5576,6 +5601,10 @@ static void *audio_thread(void *arg)
 static int g_isp_flip_kick_pending = 0;
 /* ROI streams / FrontCrop touched by the current request (ing_control_commit) */
 static unsigned g_roi_pending;
+/* privacy zones touched by the current request, bit s*MS_MAX_PRIVACY+n: x and
+ * y arrive as separate keys, a zone moved key by key leaves frames where
+ * neither the old nor the new place is covered (Lu-Fi/openimp#2510) */
+static unsigned g_privacy_pending;
 #if FCROP_LIVE
 static int g_fcrop_pending;
 #endif
@@ -6012,12 +6041,12 @@ static int ing_control(const char *key, const char *val)
         return 1;
     }
 
-    /* privacy<S>.<N>.* cover masks: config (g_cfg) already updated -> re-apply
-     * the region LIVE (create/show/hide/move) on that stream */
+    /* privacy<S>.<N>.* cover masks: config (g_cfg) already updated -> the
+     * region is re-applied LIVE once per request in ing_control_commit() */
     if (!strncmp(key,"privacy",7) && key[7]>='0' && key[7]<'0'+MS_MAX_VSTREAM &&
         key[8]=='.' && key[9]>='0' && key[9]<'0'+MS_MAX_PRIVACY && key[10]=='.'){
         int s = key[7]-'0';
-        imp_osd_privacy_apply(s, key[9]-'0');
+        g_privacy_pending |= 1u << (s*MS_MAX_PRIVACY + (key[9]-'0'));
         /* privacy zones are excluded from the IVS motion grid (they share the
          * FrameSource with the cover, which would otherwise trip motion). If this
          * region is on the monitored stream and motion is running, rebuild the
@@ -6054,6 +6083,11 @@ static int ing_control(const char *key, const char *val)
  * this is a no-op. */
 static void ing_control_commit(void)
 {
+    for (int s = 0; s < MS_MAX_VSTREAM; s++)
+        for (int n = 0; n < MS_MAX_PRIVACY; n++)
+            if (g_privacy_pending & (1u << (s*MS_MAX_PRIVACY + n)))
+                imp_osd_privacy_apply(s, n);
+    g_privacy_pending = 0;
     if (g_motion_resync_pending){
         g_motion_resync_pending = 0;
         g_motion_sense_pending = 0;     /* the full rebuild re-applies sensitivity too */
@@ -6239,7 +6273,7 @@ static int ing_start(const ms_config *cfg)
         vc->fps=v->fps;                          /* Fix 1: nominal frame interval */
         memset(&vc->pts, 0, sizeof vc->pts);     /* reset capture-pts sanitizer */
         vc->og=-1; vc->nbound=0;
-        vc->run=0; vc->active=0; vc->idr_req=0; vc->has_thr=0; vc->roi_dirty=0;
+        vc->run=0; vc->active=0; vc->idr_req=0; vc->az_cycle=0; vc->has_thr=0; vc->roi_dirty=0;
         vc->ave_valid=0; vc->ave_bitrate=-1.0;   /* Item-2: reset telemetry cache */
 
         /* optional per-stream JPEG encoder in the same group (videoN.jpeg);

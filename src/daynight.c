@@ -1440,9 +1440,14 @@ static void *dn_thread(void *arg)
             if (st == S_LOOK) dn_light_on(dn->irprobe_cmd, 2);
             enabled_was = 0; st = S_BOOT; idle = 0; g_probe_req = 0; sd_arm(0);
             if (dn->enabled) {
-                int t = dn_cal_target(dn, time(NULL));
-                static int said;
-                if (t == DN_UNKNOWN && !said++)
+                /* thingino boots on the firmware build time, which passes
+                 * DN_CLOCK_SANE: hold the calendar until the first sync */
+                int synced = ms_clock_synced();
+                int t = synced ? dn_cal_target(dn, time(NULL)) : DN_UNKNOWN;
+                static int said, said_sync;
+                if (!synced && !said_sync++)
+                    LOGI(MOD, "mode=schedule: waiting for the first clock sync");
+                if (synced && t == DN_UNKNOWN && !said++)
                     LOGW(MOD, "mode=schedule needs time_night_start/time_day_start "
                               "or sun_latitude/sun_longitude, and a set clock");
                 if (t != DN_UNKNOWN && t != cur)
@@ -1457,6 +1462,7 @@ static void *dn_thread(void *arg)
             boot_at = now; hold = verify_at = lock_until = 0; lock_ms = SD_LOCK_MS;
             reassert_at = cycle_at = a_by = 0; reassert_left = 0;
             desync = cycled = ir_fails = dark_n = stable = 0; g_ir_unusable = 0;
+            g_dni_hook = DNI_HOOK_OK; idle_fails = 0;
             LOGI(MOD, "auto day/night enabled (simple engine)");
             /* the ISP starts in day, the filter may still be out from the
              * last run: IR in colour until the boot check (#1354) */
@@ -1853,6 +1859,7 @@ static void *dn_thread(void *arg)
     night:
         dn_switch(DN_NIGHT, g_why, dn->switch_cmd, s, A, B);
         cur = st = DN_NIGHT; mode_at = now; hold = rise = 0; s = -1.0f; stable = 0; cycled = 0;
+        quiet = 0;   /* the idle linger counts from this night entry, not the last one */
         c_gap = SD_COLOR_GAP_MS;
         /* a check without a fresh look learns B from the same scene, soon */
         A = L; a_by = 0; look_at = now + (B == 0.0f ? DN_REF_DELAY_S * 1000LL : look_ms);

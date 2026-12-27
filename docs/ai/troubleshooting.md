@@ -666,7 +666,7 @@ rockier; a reboot is the reliable cure.
 
 | Log | Meaning |
 | --- | --- |
-| `chnN: AU exceeds max buffer (need=…, max=…, packCount=…) - dropping frame (N dropped so far)` | One access unit was bigger than the assembly buffer. The buffer is sized from the stream resolution between `MS_AU_BUF_MIN` (128 KB) and `MS_AU_BUF_MAX` (1 MB). |
+| `chnN: AU exceeds max buffer (need=…, max=…, packCount=…) - dropping frame (N dropped so far)` | One access unit was bigger than the assembly buffer. The buffer is sized from the stream resolution between `MS_AU_BUF_MIN` (128 KB) and `MS_AU_BUF_MAX` (1 MB; 2 MiB + 64 KiB on T23 builds). The dropped frame is not replaced: P-frames after it decode blocky until the next scheduled IDR. Usual causes: a bitrate far too high for the fps (see below) or `rc_mode = fixqp` with a very low `qp` (T20 1080p at `qp = 1` passes 1 MiB, Lu-Fi/openimp#2414); raise `qp` / `min_qp` or lower `bitrate`. The limit is deliberate: such streams are tens of MB/s, which no client or Wi-Fi link carries. |
 | `chnN: AU assembly overflow (cap=…, need=…)` / `chnN: no memory for AU packet` | Same family; the latter is genuine OOM. |
 | `chnN: JPEG exceeds max buffer` / `JPEG assembly overflow` / `no memory for JPEG packet` | Same for the JPEG channel (`MS_JPEG_BUF_MIN` 96 KB … `MS_JPEG_BUF_MAX` 1 MB). |
 | `jpeg chnN: empty stream (packCount=…) - dropping frame` | The SDK returned a zero-pack stream. |
@@ -740,8 +740,16 @@ What `queue_drops` means, unchanged in v1.9.19:
   requests inside their own 1 s window; on v1.9.19 a P-frame lost within a
   second of the previous request stayed unhealed until the next natural
   keyframe (2–3 s at `gop=50`).
+- **since v1.15.1** the recovery interval backs off while overflows repeat:
+  each recovery IDR issued within 5 s + the interval of the previous one
+  doubles it, 1 s -> 2 -> 4 -> 8 s (`HUB_IDR_RECOVERY_MAX_US`); a quiet 5 s +
+  interval resets it to 1 s. With the default `gop=50` the natural keyframe
+  (2-3 s) then comes first. The state is per stream, so one viewer on a weak
+  link also delays the forced keyframe for the others, WebRTC PLIs included,
+  by up to one GOP. An RTSP client that lost frames skips the rest of that GOP
+  instead of sending P-frames it cannot decode (Lu-Fi/openimp#1611).
 - **There is no config key for any of this.** The recovery interval
-  (`HUB_IDR_RECOVERY_MIN_US`, 1 s) and the summary interval
+  (`HUB_IDR_RECOVERY_MIN_US`, 1 s, backing off to 8 s) and the summary interval
   (`HUB_DROP_REPORT_US`, 60 s) are compile-time constants in `src/hub.h`, and
   deliberately so. `http.adaptive_drop` is the only related runtime knob, and
   it governs the fMP4 path only.
@@ -786,9 +794,9 @@ Three separate mechanisms, all real:
    fMP4 `GET` skips its start IDR when a keyframe already reached its queue
    (Lu-Fi/openimp#874: the first fMP4 client got I,I,I). So a
    client reconnecting in a loop, or a monitor hammering `DESCRIBE`, can no
-   longer turn every frame into a keyframe. A single slow consumer heals exactly as fast as
-   on v1.9.18; what changes is the multi-consumer case, which is where the
-   storm was.
+   longer turn every frame into a keyframe. A single slow consumer healed
+   exactly as fast as on v1.9.18 up to v1.15.0; **since v1.15.1** the interval
+   backs off up to 8 s while overflows repeat (§2.3).
 
 Also: `videoN.min_qp (a) > max_qp (b) - programming b..a` — timps swaps them
 rather than refusing. And `Encoder_SetChnQpBounds N (a..b) failed - using SDK
@@ -1453,8 +1461,12 @@ whose host vanished without a FIN (power cut, WiFi drop) is dropped after
 
 **Choppy RTSP / drops over a VPN or WiFi:**
 `session=… chn=N: send queue overflowed, dropping frames (client/network too
-slow) - details at DEBUG` (`MS_RTSP_QCAP` = 64). Lower `videoN.bitrate`,
-prefer TCP interleaved, and check `rtsp.mtu` — the default **1200** is
+slow) - details at DEBUG` (`MS_RTSP_QCAP` = 64). The 64 queue slots (audio
+packets share them) bind before `general.client_queue_kb` unless the mean
+packet is above 32 KB, so raising that key does not make an RTSP client drop
+later. **Since v1.15.1** a client that lost frames skips the rest of that GOP
+and resumes at the next keyframe instead of showing a smeared picture. Lower
+`videoN.bitrate`, prefer TCP interleaved, and check `rtsp.mtu` — the default **1200** is
 already the VPN-safe value; 1400 is a LAN-only optimisation and will
 fragment over most tunnels. Range is 548..1472.
 
@@ -1752,7 +1764,8 @@ other numbers mean nothing at that point.
 
 | Cause | Evidence | Fix |
 | --- | --- | --- |
-| `record.min_free_mb` is unreachable | `record.min_free_mb=<N> unreachable (<F>MB free, <M>MB max) - not recording` (`<M>` = free space if every existing recording were deleted; it refuses rather than empty the archive), and `last_error` says the same. | Lower `record.min_free_mb`, or use a bigger volume. **This is deliberate:** the old behaviour deleted the whole archive and still missed the target. |
+| `record.min_free_mb` is unreachable | `record.min_free_mb=<N> unreachable (<F>MB free, <M>MB max) - not recording` (`<M>` = free space if every existing recording were deleted; it refuses rather than empty the archive), and `last_error` says the same. | Lower `record.min_free_mb`, or use a bigger volume. **This is deliberate:** the old behaviour deleted the whole archive and still missed the target. **Since v1.15.1** a following WARN `<n> other host dir(s) with records under <dir> (...)` names trees of an earlier hostname that this camera does not prune; delete them by hand. |
+| A recording cannot be deleted (**since v1.15.1**) | `prune: unlink <path>: <errno> - not recording` (LOGE, once a minute), `last_error` `prune unlink`. Read-only remount after a card error, or wrong permissions. Retried every 5 s. | Check the card (`dmesg`), remount or replace it. |
 | `record.mode = motion` but motion is off, **and no manual latch is set** | `motion_gate_enabled` in the status, `manual_off` absent. This is the config-driven path (`record.enabled = 1`), not the `{"record":{"active":1}}` one — a manual `active:1` latch bypasses mode and motion entirely (see below). | `motion.enabled = 1` as well. |
 | A manual stop latch is set | `manual_off` in the status. It **overrides the config**. | `POST /control {"record":{"active":1}}` or clear the latch. |
 | Unsafe path | `unsafe record.dir/name ('..' or absolute name), not recording` (LOGE) | `record.name` must be **relative** and must not contain `..`. It is a `strftime` pattern under `<record.dir>/<host>/records/`. |
@@ -1861,7 +1874,11 @@ build lacks `USE_FAAC` (see §6.1).
   the first pass; they no longer are.
   **since v1.15.1** the same applies to shots taken on thingino's build-time
   clock before the first NTP sync (see §5.1); until that sync a shot never
-  replaces an existing file of the same name, it gets a `-N` suffix.
+  replaces an existing file of the same name, it gets a `-N` suffix. On a
+  camera that never syncs, the shots of the current run are pruned by age
+  while no clock step is seen (since v1.15.1).
+- A failed shot write (full or read-only card) doubles the wait to the next
+  shot, up to 5 min, and resets on the next good shot (since v1.15.1).
 
 ### 5.5 Out-of-memory symptoms
 
@@ -1963,6 +1980,7 @@ restart. Same for the RTSP `trackID=2` backchannel, which answers
 | `400` / `bad rate` | `?rate=` must be one of 8000, 16000, 24000, 32000, 44100, 48000. Log: `refused: unsupported rate=<value>` (only the value: the query string also carries the token). | |
 | `403` / `bad origin` | Log: `refused: cross-origin upgrade`. The `Origin` host must match the `Host` host (**ports are deliberately not compared**, because the WebUI is served by uhttpd on a different port). An `Origin` of `null` (sandboxed iframe) is refused; **no** `Origin` at all is allowed. | Serve the talk page from the camera's own hostname/IP. |
 | WebSocket close **1008** `speaker busy` | Another talker holds the speaker. Log: `another talker holds the speaker - closing`. The owner is stolen only after 10 s of silence (`backchannel owner idle >10s - releasing speaker for queued playback`). | Wait, or close the other session. |
+| WebSocket close **1011** `speaker unavailable` (**since v1.15.1**) | The audio output could not be opened (`audio.spk_enabled = 0`, or the AO device failed). Log: `speaker unavailable - closing`. Up to v1.15.0 the frames were counted as accepted and dropped. | Set `audio.spk_enabled = 1`; check the AO lines in the log. |
 | WebSocket close **1001** `idle` | 10 s with no frames. | |
 | WebSocket close **1003** `binary frames only` / **1009** | Client sent the wrong frame type, or a payload over 1024 bytes. | |
 
@@ -2926,7 +2944,7 @@ curl -s -X POST -H "X-Timps-Token: $T" http://<cam>:8880/control \
 | `jpeg chn%d: no frame %d ms after start - recycling the %s (%d/%d)` | W | The JPEG cold-start recovery (`MS_JPEG_COLD_STALL_US`): `framesource`, or `encoder (framesource kept alive)` with the keepalive on. | §2.2 |
 | `jpeg chn%d: %d forced-recovery cycles without a frame - giving up on this channel` | E | **JPEG only** is disabled; video survives. | Restart to get snapshots back. |
 | `chn%d: GetStream failed after PollingStream OK (#%d)` / `jpeg chn%d: GetStream failed after PollingStream OK (#%d)` | W | Transient SDK hiccup; 1st and every 20th of a streak. | Ignore unless constant. |
-| `chn%d: AU exceeds max buffer (need=%zu, max=%d, packCount=%u) - dropping frame (%u dropped so far)` | W | An access unit over `MS_AU_BUF_MAX` (1 MB; 2 MiB + 64 KiB on T23 builds). Deliberately **no** IDR is forced — that was the historical permanent-stall bug. | §2.3. On T23 at 1080p this is expected at stock defaults; the proven lever is raising `video0.min_qp`. |
+| `chn%d: AU exceeds max buffer (need=%zu, max=%d, packCount=%u) - dropping frame (%u dropped so far)` | W | An access unit over `MS_AU_BUF_MAX` (1 MB; 2 MiB + 64 KiB on T23 builds). Deliberately **no** IDR is forced — that was the historical permanent-stall bug. | §2.3. On T23 at 1080p this is expected at stock defaults; the proven lever is raising `video0.min_qp`. Under `fixqp`: raise `videoN.qp`. |
 | `chn%d: no memory for AU packet (need=%zu) - dropping frame` / `chn%d: AU assembly overflow (cap=%zu, need=%zu, packCount=%u) - dropping frame` | W | OOM / assembly overflow. | §5.5 |
 | `chn%d: JPEG exceeds max buffer (need=%zu, max=%d) - dropping frame` / `chn%d: no memory for JPEG packet (need=%zu) - dropping frame` / `chn%d: JPEG assembly overflow (cap=%zu, need=%zu) - dropping frame` | W | Same for JPEG (`MS_JPEG_BUF_MAX` 1 MB). | |
 | `jpeg chn%d: empty stream (packCount=%u) - dropping frame (%d)` | W | The SDK returned a zero-pack stream. | |
@@ -3230,6 +3248,7 @@ No message carries the share key or the link.
 | `talk` | `refused: unsupported rate=%.*s` | W | **since v1.9.28**. Until v1.9.27 `refused: unsupported rate= in %s`, which logged the whole query string, token included. `?rate=` must be 8000/16000/24000/32000/44100/48000. iOS Safari commonly forces 48000. |
 | `talk` | `refused: cross-origin upgrade` | W | The `Origin` host must match the `Host` host (ports are not compared). `Origin: null` is refused. §6.4 |
 | `talk` | `another talker holds the speaker - closing` | W | Speaker contention; close code 1008. The owner is stolen only after 10 s of silence. |
+| `talk` | `speaker unavailable - closing` | W | **Since v1.15.1.** The audio output cannot be opened; close code 1011. |
 | `spk` | `play: cannot open %s: %s` / `play: bad WAV header in %s` / `play: op_open_file(%s) failed (%d)` | W | The sound file is missing or not a supported format. |
 | `spk` | `play: %s is Opus but USE_PLAY_OPUS not built` | W | Rebuild with `BR2_PACKAGE_TIMPS_PLAY_OPUS`, or use WAV. |
 | `spk` | `backchannel owner idle >%llds - releasing speaker for queued playback` | W | Normal reclaim after 10 s. |

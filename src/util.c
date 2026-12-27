@@ -271,13 +271,17 @@ int ms_peercap_take(ms_peercap *p, uint32_t ip, int fd, int cap)
 {
     int64_t now = ms_now_us();
     if (!now) now = 1;
-    int fr = -1, stale = 0, rc;
+    int fr = -1, stale = 0, all = 0, rc;
     pthread_mutex_lock(&p->lock);
     for (int i = 0; i < p->n; i++) {
         if (!p->s[i].t0) { if (fr < 0) fr = i; continue; }
-        if (p->s[i].ip == ip && now - p->s[i].t0 >= 1000000) stale++;
+        if (p->s[i].ip != ip) continue;
+        all++;
+        if (now - p->s[i].t0 >= 1000000) stale++;
     }
-    if (cap > 0 && stale >= cap) rc = 0;
+    /* young connections count too, at twice the cap: a peer that closes each
+     * connection before it is 1 s old would otherwise never be counted */
+    if (cap > 0 && (stale >= cap || all >= 2 * cap)) rc = 0;
     else if (fr < 0) rc = p->n + 1;   /* full: cannot happen, fail open */
     else {
         p->s[fr].ip = ip; p->s[fr].fd = fd; p->s[fr].ev = 0; p->s[fr].t0 = now;
@@ -315,7 +319,9 @@ int ms_ratelog_due(ms_ratelog *r, unsigned *muted)
 {
     int due = 0;
     pthread_mutex_lock(&r->lock);
-    time_t now = time(NULL);
+    struct timespec mt;
+    clock_gettime(CLOCK_MONOTONIC, &mt);
+    time_t now = mt.tv_sec + 1;          /* never 0, t_last 0 = unused */
     if (!r->t_last || now - r->t_last >= 60) {
         *muted = r->muted;
         r->t_last = now; r->muted = 0; due = 1;
@@ -602,6 +608,25 @@ void ms_presync_note(const char *path)
         if (g_ps_buf) { memcpy(g_ps_buf + g_ps_len, path, l); g_ps_len += l; }
     }
     pthread_mutex_unlock(&g_ps_lock);
+}
+
+int ms_clock_synced(void)
+{
+    ms_presync_check();
+    pthread_mutex_lock(&g_ps_lock);
+    int r = g_ps_state == 2;
+    pthread_mutex_unlock(&g_ps_lock);
+    return r;
+}
+
+int ms_presync_age_valid(void)
+{
+    pthread_mutex_lock(&g_ps_lock);
+    int64_t step = ps_off_now() - g_ps_off;
+    int r = g_ps_state == 1 && step <= PRESYNC_STEP_S * 1000000LL &&
+            step >= -PRESYNC_STEP_S * 1000000LL;
+    pthread_mutex_unlock(&g_ps_lock);
+    return r;
 }
 
 int ms_presync_recent(time_t mtime)

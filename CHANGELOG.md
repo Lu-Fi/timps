@@ -29,6 +29,99 @@ semantic versioning.
   IMX307), and a configured 160 was not re-applied after a switch. Any other
   value is re-applied after each switch; returning to the default writes the
   bin value back (#14).
+- RTSP on a link that keeps overflowing (weak Wi-Fi): recovery IDRs back off
+  from 1 s to 8 s per stream while overflows repeat, and a client that lost
+  frames skips the rest of that GOP instead of sending P-frames it cannot
+  decode (Lu-Fi/openimp#1611). Other consumers of the same stream, WebRTC
+  PLIs included, then wait up to one GOP for their keyframe.
+- Saving a `/control` change no longer replaces `/etc/timps.conf` with only
+  the changed keys when the file exists but cannot be opened (EMFILE, EIO);
+  the change stays live and is reported as not persisted.
+- WebRTC: a STUN request is rejected when FINGERPRINT is not its last
+  attribute, and USERNAME is compared before the HMAC. Before, a datagram
+  with hundreds of FINGERPRINTs cost one CRC over the message each, from
+  any sender.
+- Privacy masks: the dedicated `jpeg.*` channel (`jpeg.enabled = 1`, off by
+  default) has no OSD and served unmasked `/snapshot.jpg`, MJPEG and
+  `jpeg.snapshot_path` pictures. While a privacy region is enabled it now
+  hands out nothing and deletes the last unmasked `jpeg.snapshot_path` file;
+  the piggyback encoders (masked) are used instead.
+- `daynight.mode = schedule` switched by the firmware build time before the
+  first NTP sync. It now waits for `/run/sync_success` or a clock step.
+- Recording: directories emptied by `record.min_free_mb` pruning are removed
+  on the next prune walk. Before, the default name left 24 empty directories
+  a day, and every walk got slower with the camera's age.
+- RTSP: in the play phase, header lookups no longer read the CSeq or Session
+  of a pipelined next request; UDP sockets of a session that mixes TCP and
+  UDP tracks are drained; a lone `client_port=65535` gets `461` instead of
+  RTCP to port 0.
+- `/talk`: when the speaker cannot be opened (`audio.spk_enabled = 0`, AO
+  failure) the WebSocket closes with 1011 `speaker unavailable` instead of
+  counting the audio as accepted.
+- HTTP: header lookups stop at the end of the request head (a header in the
+  body was found before); a head over 4095 bytes gets `431`; a head ending in
+  bare `\n\n` is served at once instead of after the 5 s deadline.
+- HTTP: a wrong `?token=` / `X-Timps-Token` is delayed 500 ms and counted in
+  the failed-login report like a wrong password.
+- HTTP and RTSP: one peer can no longer bypass the pre-auth cap with
+  connections it closes before they are 1 s old (at most 2x the cap of any
+  age).
+- Log lines replace control bytes from peer text (Host, paths) with `?`.
+- `/talk` over TLS keeps its message deadline inside a TLS record read.
+- WebRTC: the idle timer is refreshed only by authenticated STUN, SRTP and
+  SRTCP, not by any DTLS-looking datagram from the peer address; a WebTorrent
+  offer that outlives `webrtc_stop()` no longer starts a session; a released
+  session also wipes the viewer's ICE password, tiebreaker and fingerprint.
+- SRT: shutdown no longer waits for a caller thread stuck in
+  `getaddrinfo()`; the listener's wrong-streamid and client-limit lines are
+  rate-limited.
+- `/control` and the config writer: a POST of an unchanged value that is not
+  in the file yet (failed or pending write, earlier `"persist":false`) writes
+  it; a numeric key with a non-number (`true`, `"3M"`) is rejected with 101
+  instead of applied as 0, and so is an unknown `daynight.mode`; a failed
+  `speaker.play` enqueue counts as rejected; alias lines of `videoN.*`,
+  `osd<S>.<N>.*`, `privacy<S>.<N>.*` and `roi<S>.<N>.*` keys are replaced; a
+  line with a NUL byte or over 510 characters is copied through instead of
+  gluing onto or eating the next one; a long last line without newline no
+  longer swallows an appended key.
+- `/control` lock waits use the monotonic clock, so an NTP step no longer
+  stretches or skips them; `caps.play.sounds` stays within its byte budget
+  and lists only valid UTF-8 names.
+- The startup-reboot marker is also cleared once it is 24 h old by its own
+  file time, so a camera restarted more often than daily does not keep it
+  for good.
+- Motion: an IVS poll or read that fails at once no longer spins a core.
+- OSD: when `IMP_OSD_SetRgnAttr` fails the previous picture stays (vendor
+  libimp could show a freed buffer); the warning is rate-limited.
+- Shutdown stops the test-pattern thread before day/night and IMP exit.
+- T41 AutoZoom: a failed encoder restart after the window cycle no longer
+  leaves the video thread marked as receiving.
+- Timelapse: `keep_days` prunes the shots of the current run on a camera that
+  never syncs its clock; after a failed shot write (full card) the wait
+  doubles per failure up to 5 min (or one interval, if that is longer).
+- Recording: a failed delete in the pruner (read-only card) is logged once a
+  minute and retried after 5 s instead of a full walk twice a second; when
+  `min_free_mb` is unreachable the log names other host directories under
+  `record.dir`.
+- Day/night: re-enabling `daynight.enabled` clears the Idle-Dark hook
+  verdict; the idle linger counts from each night entry.
+- Privacy masks: a POST that moves a zone (x and y, or the size or
+  `enabled` together with the position) is applied once at the end of the
+  request. Before, each key was applied on its own and 2-9 frames showed the
+  zone at the new x and the old y, leaving parts of both places uncovered
+  (Lu-Fi/openimp#2510).
+- `build.sh` refuses to reset a dependency directory that is not its own git
+  clone (it could `git reset --hard` the timps checkout).
+
+### Changed
+
+- `sensor.model` and `sensor.i2c_addr` are file-only: a POST reports them as
+  `ignored` (error 103). A wrong value persisted over `/control` made every
+  start fail before the HTTP server came up.
+- HTTP answers built by the server carry `Cache-Control: no-store` (was
+  `no-cache`) and `X-Content-Type-Options: nosniff`.
+- `make` stops with an error for an unknown `PLATFORM` unless `IMP_INC` is
+  set; before, it built against the T31 headers.
 
 ## [1.15.0] - 2026-12-15
 

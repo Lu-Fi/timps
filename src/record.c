@@ -226,14 +226,51 @@ static void collect_oldest(const char *base, prune_cand *c, int *n, int depth,
     if (depth>8) return;
     DIR *d=opendir(base); if(!d) return;
     struct dirent *e;
+    int entries=0;
     while ((e=readdir(d))){
         if (!strcmp(e->d_name,".")||!strcmp(e->d_name,"..")) continue;
+        entries++;
         char p[336]; snprintf(p,sizeof p,"%s/%s",base,e->d_name);
         struct stat s; if (lstat(p,&s)!=0) continue;
         if (S_ISDIR(s.st_mode))       collect_oldest(p,c,n,depth+1,bytes);
         else if (S_ISREG(s.st_mode)){ cand_add(c,n,p,s.st_mtime); *bytes+=s.st_size; }
     }
     closedir(d);
+    /* pruned hour/day dirs would pile up (24 a day) and slow every walk;
+     * runs on rec_thread before seg_open's mkdir, so no live dir is empty */
+    if (depth>0 && !entries) rmdir(base);
+}
+
+#ifdef REC_RING_TEST
+void rec_collect_oldest_test(const char *base, int *n, long long *bytes)
+{
+    static prune_cand c[PRUNE_BATCH];
+    *n = 0; *bytes = 0;
+    collect_oldest(base, c, n, 0, bytes);
+}
+#endif
+
+/* a renamed camera (or one sharing the volume) leaves records that no prune
+ * under the current hostname can reach; name them so the refusal has a cause */
+static void log_other_hosts(const char *dir, const char *host)
+{
+    DIR *d=opendir(dir); if(!d) return;
+    struct dirent *e;
+    char list[128]=""; size_t l=0; int n=0;
+    while ((e=readdir(d))){
+        if (e->d_name[0]=='.' || !strcmp(e->d_name,host)) continue;
+        char p[400]; struct stat s;
+        snprintf(p,sizeof p,"%s/%s/records",dir,e->d_name);
+        if (stat(p,&s)!=0 || !S_ISDIR(s.st_mode)) continue;
+        if (l+strlen(e->d_name)+2<sizeof list)
+            l+=snprintf(list+l,sizeof list-l,"%s%s",n?", ":"",e->d_name);
+        n++;
+    }
+    closedir(d);
+    if (n)
+        LOGW(MOD,"%d other host dir(s) with records under %s (%s): not pruned "
+                 "from here, delete them by hand if they are stale",
+             n,dir,list);
 }
 
 /* delete oldest segment files until at least min_free_mb is available.
@@ -302,6 +339,7 @@ static int prune_free(int min_free_mb)
                     LOGW(MOD,"record.min_free_mb=%d unreachable (%lldMB free, "
                              "%lldMB max) - not recording",
                          min_free_mb,fm,max_recoverable);
+                    log_other_hosts(dir,host);
                     warned=1;
                 }
                 /* Surface the refusal the same way a write failure would
@@ -322,7 +360,20 @@ static int prune_free(int min_free_mb)
 
         if (!n) return 0;                    /* nothing left to prune */
         for (int i=0;i<n;i++){
-            if (unlink(cand[i].path)!=0) return 0;
+            if (unlink(cand[i].path)!=0){
+                if (errno==ENOENT) continue;
+                /* read-only remount / I/O error: without the backoff the
+                 * open retry walks the whole tree twice a second */
+                int err=errno;
+                static int64_t unlink_logged_us;
+                if (!unlink_logged_us || ms_now_us()-unlink_logged_us>60*1000000LL){
+                    LOGE(MOD,"prune: unlink %s: %s - not recording",cand[i].path,strerror(err));
+                    unlink_logged_us=ms_now_us();
+                }
+                note_werr("prune unlink",err);
+                refused_until_us=ms_now_us()+5*1000000;
+                return -1;
+            }
             LOGI(MOD,"pruned %s (free %lld MB < %d)",cand[i].path,fm,min_free_mb);
             fm=ms_free_mb(dir);
             if (fm<0 || fm>=min_free_mb) return 0;

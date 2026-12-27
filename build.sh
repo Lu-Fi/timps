@@ -185,6 +185,12 @@ clone_pinned() {
 		git clone --depth=1 "$repo" "$dir"
 	fi
 	cd "$dir"
+	# a $dir without its own .git sits inside the timps repo: reset --hard
+	# below would discard its uncommitted changes
+	if [[ "$(git rev-parse --show-toplevel 2>/dev/null)" != "$(pwd -P)" ]]; then
+		echo "ERROR: $(pwd -P) is not a git clone of its own; remove it and re-run" >&2
+		exit 1
+	fi
 	# Drop local modifications (e.g. the meson.build sed) so re-runs are clean
 	git reset --hard -q HEAD 2>/dev/null || true
 	git clean -fdq 2>/dev/null || true

@@ -120,6 +120,9 @@ static SRTSOCKET        g_cs = SRT_INVALID_SOCK; /* caller-mode socket; same
                                                   * (srt_stop closes it to break
                                                   * a blocking connect/send) */
 static int              g_caller;      /* resolved srt.mode, set before g_thr */
+static volatile int     g_resolving;   /* caller thread is in getaddrinfo() */
+static ms_ratelog       g_rl_streamid = MS_RATELOG_INIT;
+static ms_ratelog       g_rl_full = MS_RATELOG_INIT;
 static volatile int     g_connected;   /* receivers currently in stream_run() */
 static pthread_mutex_t  g_stats_mx = PTHREAD_MUTEX_INITIALIZER;
 static ms_srt_stats     g_stats;       /* last stats_tick() sample, /control */
@@ -650,7 +653,9 @@ static int listen_cb(void *opaq, SRTSOCKET ns, int hsversion,
     (void)opaq; (void)ns; (void)hsversion; (void)peeraddr;
     if (!g_scfg->srt.streamid[0]) return 0;           /* not configured */
     if (streamid && strcmp(streamid, g_scfg->srt.streamid) == 0) return 0;
-    LOGW(MOD, "rejecting caller with missing/wrong streamid");
+    unsigned muted;
+    if (ms_ratelog_due(&g_rl_streamid, &muted))
+        LOGW(MOD, "rejecting caller with missing/wrong streamid (+%u)", muted);
     return -1;
 }
 
@@ -693,7 +698,10 @@ static void *listen_thread(void *arg)
          * "reject" here means accept-then-close, same pattern rtsp.c/httpd.c
          * use for their own accept-time caps. */
         if (g_srt_clients >= SRT_MAX_CLIENTS) {
-            LOGW(MOD, "client limit (%d) reached, rejecting", SRT_MAX_CLIENTS);
+            unsigned muted;
+            if (ms_ratelog_due(&g_rl_full, &muted))
+                LOGW(MOD, "client limit (%d) reached, rejecting (+%u)",
+                     SRT_MAX_CLIENTS, muted);
             srt_close(cs);
             continue;
         }
@@ -778,7 +786,11 @@ static void *caller_thread(void *arg)
         memset(&hints, 0, sizeof hints);
         hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM;
         char ps[8]; snprintf(ps, sizeof ps, "%d", port);
+        g_resolving = 1;
+        __sync_synchronize();
+        if (!g_run) { g_resolving = 0; srt_close_caller(); break; }
         int gaerr = getaddrinfo(host, ps, &hints, &ai);
+        g_resolving = 0;
         if (gaerr != 0) {
             why = gai_strerror(gaerr);
         } else {
@@ -875,7 +887,16 @@ void srt_stop(void)
     ms_stopgate_stop(&g_gate); /* wake the caller-mode reconnect backoff (AV-06) */
     srt_close_listener();      /* unblock srt_accept; closes at most once (L4) */
     srt_close_caller();        /* unblock srt_connect/srt_sendmsg2 (caller) */
-    pthread_join(g_thr, NULL);
+    __sync_synchronize();
+    /* a resolver stuck on a dead uplink must not hold the shutdown: leave
+     * the thread behind, it ends on its own when getaddrinfo() returns */
+    for (int w = 0; g_resolving && w < 100; w++) usleep(10000);
+    if (g_resolving) {
+        LOGW(MOD, "resolver still busy at stop - not waiting for it");
+        pthread_detach(g_thr);
+    } else {
+        pthread_join(g_thr, NULL);
+    }
     g_started = 0;
 }
 

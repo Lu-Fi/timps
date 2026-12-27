@@ -150,7 +150,7 @@ static void get_cpu(char *out, int outsz)   /* 1-min load average */
 
 static void get_mem(char *out, int outsz)   /* free RAM in MB */
 {
-    static char cached[16]="?"; static int64_t last_us=0;
+    static char cached[24]="?"; static int64_t last_us=0;
     int64_t now=mono_us();
     pthread_mutex_lock(&g_mu);
     if (last_us==0 || now-last_us >= 1000000){

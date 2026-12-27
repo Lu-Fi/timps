@@ -40,7 +40,7 @@ unrelated `bitrate` change does not repeat it.
 
 | Code | Name | Meaning | Typical fix |
 | --- | --- | --- | --- |
-| 101 | `ERR_VALUE_INVALID` | Value refused: `null`/`undefined`, empty string on a non-string key, or a `videoN.rotation` that is not a rotation at all (e.g. `45`, stored as `0`). | Send a valid value. `videoN.rotation`: `0`, `90`, `270` (`180` on T40/T41). |
+| 101 | `ERR_VALUE_INVALID` | Value refused: `null`/`undefined`, empty string on a non-string key, a `videoN.rotation` that is not a rotation at all (e.g. `45`, stored as `0`), **since v1.15.1** a numeric key whose value is not a number in full (`true`, `"abc"`, `"3M"`; before: applied as `0`), or an unknown `daynight.mode`. | Send a valid value. `videoN.rotation`: `0`, `90`, `270` (`180` on T40/T41). |
 | 102 | `ERR_KEY_UNKNOWN` | Key not known to this build (typo, wrong section, compiled out). Also listed in `ignored`. | Check spelling against `GET /control?fields=1`; check `caps` for the feature. |
 | 103 | `ERR_KEY_FILE_ONLY` | Key exists but cannot be set over `/control` (e.g. `videoN.imp_chn`, `videoN.jpeg_quality`, `general.loglevel`, `motion.on_motion`). Also listed in `ignored`. Like `ignored`, only sections `/control` handles are scanned: an `rtsp`/`http` object is not reported at all. | Edit `/etc/timps.conf`, then `/etc/init.d/S95timps restart`. |
 | 104 | `ERR_KEY_NOHW` | Feature absent on this SoC. Also listed in `unsupported`. **Since v1.11.0** also `image.fcrop_upscale_pct` where `caps.fcrop.upscale_max` is -1 (not T23/T31 OpenIMP, or a driver without the `fcrop_upscale_pct` parameter; decided at run time). | None; the key has no effect on this camera. |

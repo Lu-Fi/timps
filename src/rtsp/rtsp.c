@@ -1172,6 +1172,10 @@ static int handle_request(session *s, char *req)
                 return 0;
             }
             if (cp2==0) cp2 = cp<65535 ? cp+1 : 0;   /* lone port: infer RTCP */
+            if (cp2==0) {                            /* 65535 has no RTCP port */
+                send_err(s, cseq, 461, "Unsupported Transport", NULL);
+                return 0;
+            }
             int *udp = is_audio ? s->a_udp : s->v_udp;
             /* H1: a repeated SETUP for the same track (re-SETUP, or an
              * unauthenticated client just hammering SETUP before ever
@@ -1471,6 +1475,9 @@ static void stream_loop(session *s, const char *pre, int prelen)
             LOGD(MOD,"session=%s chn=%d: overflow dropped %s - IDR re-requested",
                  s->session, s->vchn, qs.dropped_key ? "a keyframe" : "P-frame(s)");
             hub_request_idr_recovery(s->vchn);
+            /* the rest of this GOP cannot be decoded: sending it only keeps
+             * a slow link saturated (#1611) */
+            got_key = 0;
         }
         if (p) {
             /* trace.h: `now` IS the post-pop instant, so t_pop costs nothing
@@ -1678,6 +1685,8 @@ static void stream_loop(session *s, const char *pre, int prelen)
                     size_t reqlen = hdrlen + (size_t)clen;
                     if (reqlen > (size_t)sizeof(ctl)-1) { close_conn=1; break; } /* body too big */
                     if ((size_t)ctlhave < reqlen) break;      /* body not fully arrived, wait */
+                    /* header lookups below must not see a pipelined request */
+                    char hsave = ctl[hdrlen]; ctl[hdrlen] = 0;
                     if (!session_matches(s, ctl)) {
                         /* A5: a request naming some OTHER session must not act
                          * on this one - notably a mismatched TEARDOWN must not
@@ -1721,6 +1730,7 @@ static void stream_loop(session *s, const char *pre, int prelen)
                             "Session: %s\r\n", s->session);
                         send_err(s, cseq, 405, "Method Not Allowed", e);
                     }
+                    ctl[hdrlen] = hsave;
                     memmove(ctl, ctl+reqlen, ctlhave-reqlen+1);
                     ctlhave -= (int)reqlen; progressed = 1;
                 }
@@ -1761,7 +1771,10 @@ static void stream_loop(session *s, const char *pre, int prelen)
         int tcp_active = (s->vsink.tcp && s->vsink.wrote_tcp) ||
                           (s->asink.tcp && s->asink.wrote_tcp);
         int reap_check = !tcp_active;
-        if (reap_check) {
+        /* a mixed TCP/UDP session still has UDP sockets that need draining */
+        int udp_open = s->v_udp[0] >= 0 || s->v_udp[1] >= 0 ||
+                       s->a_udp[0] >= 0 || s->a_udp[1] >= 0;
+        if (reap_check || udp_open) {
             /* Gate the drain to ~1 s, exactly like the P-04 control poll
              * above: it used to run per media frame (~50 recvfrom/s on a
              * video+audio session, essentially all of them EAGAIN) to feed a
@@ -1802,7 +1815,7 @@ static void stream_loop(session *s, const char *pre, int prelen)
                     }
                 }
             }
-            if (now - last_act_us >
+            if (reap_check && now - last_act_us >
                 (int64_t)RTSP_SESSION_TIMEOUT_S * 2 * 1000000) {
                 LOGW(MOD,"session=%s idle >%ds (client gone without "
                      "TEARDOWN), reaping", s->session, RTSP_SESSION_TIMEOUT_S*2);

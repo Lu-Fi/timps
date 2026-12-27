@@ -261,7 +261,8 @@ typedef struct {
     { PTHREAD_MUTEX_INITIALIZER, (slots), (int)(sizeof(slots)/sizeof((slots)[0])) }
 /* Record fd for ip and return its handle (> 0). With cap > 0 returns 0
  * (refused) when ip already holds cap such connections older than 1 s - a
- * client's parallel burst authenticates long before that. put() MUST come
+ * client's parallel burst authenticates long before that - or 2*cap
+ * connections of any age. put() MUST come
  * before the owner close()s fd. */
 int  ms_peercap_take(ms_peercap *p, uint32_t ip, int fd, int cap);
 void ms_peercap_put(ms_peercap *p, int handle);
@@ -323,6 +324,11 @@ int ms_path_unsafe(const char *dir, const char *name);
 void ms_presync_note(const char *path);
 void ms_presync_check(void);
 int  ms_presync_recent(time_t mtime);
+/* 1 while unsynced and the clock has not stepped yet: the age of a file of this
+ * run (now - mtime) is then real uptime, so a retention prune may use it */
+int  ms_presync_age_valid(void);
+/* 1 once /run/sync_success exists or a clock step was seen */
+int  ms_clock_synced(void);
 
 /* 1 if dir (or, while it does not exist yet, its nearest existing ancestor)
  * is on the root filesystem - e.g. an SD mount point with no card in it.

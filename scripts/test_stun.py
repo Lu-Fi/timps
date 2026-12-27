@@ -89,9 +89,11 @@ def build_request(username, use_candidate, break_mi=False, break_fp=False,
     return hdr + body
 
 
-def run_parse(req):
-    p = subprocess.run([BIN, "parse", binascii.hexlify(req).decode()],
-                       capture_output=True, text=True)
+def run_parse(req, user=None):
+    argv = [BIN, "parse", binascii.hexlify(req).decode()]
+    if user is not None:
+        argv.append(user)
+    p = subprocess.run(argv, capture_output=True, text=True)
     return p.stdout.strip()
 
 
@@ -110,6 +112,30 @@ print("tampered FINGERPRINT rejected")
 r = run_parse(build_request(b"LFRG:RFRG", False, late_candidate=True))
 assert r == "1 LFRG:RFRG 0", r
 print("USE-CANDIDATE after MESSAGE-INTEGRITY ignored:", r)
+r = run_parse(build_request(b"LFRG:RFRG", False), "LFRG:RFRG")
+assert r == "1 LFRG:RFRG 0", r
+r = run_parse(build_request(b"LFRG:XXXX", False), "LFRG:RFRG")
+assert r.startswith("0"), r
+print("expected USERNAME enforced")
+
+
+def fp_attr(msg_wo_fp):
+    """a valid FINGERPRINT for msg (header length already covering it)"""
+    return struct.pack(">HH", 0x8028, 4) + struct.pack(">I", fingerprint(msg_wo_fp))
+
+
+def relen(msg, extra):
+    return msg[:2] + struct.pack(">H", len(msg) - 20 + extra) + msg[4:]
+
+
+# a FINGERPRINT that is not the last attribute (here: several of them)
+req = build_request(b"LFRG:RFRG", False)
+req = relen(req, 8)
+req = req + fp_attr(req)
+assert attrs(req)[-1][0] == 0x8028 and attrs(req)[-2][0] == 0x8028
+r = run_parse(req)
+assert r.startswith("0"), r
+print("repeated FINGERPRINT rejected")
 
 # --- 3. client side (USE_WEBTORRENT): requests the camera sends ---------------
 if subprocess.run([BIN, "req", "00" * 12], capture_output=True).returncode == 0:

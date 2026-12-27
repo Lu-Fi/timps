@@ -543,8 +543,12 @@ authenticated within **15 s** is closed too (a player that prompts the user
 for the password has 15 s from connect), each failed Basic/Digest attempt
 (RTSP and HTTP) waits 500 ms before its `401`, and once half the slots are
 taken one peer may hold only 3 (RTSP) / 4 (HTTP) unauthenticated connections
-older than 1 s; with every slot taken the oldest such connection is closed so
-the next client's retry gets in.
+older than 1 s (**since v1.15.1** also at most 6 / 8 of any age); with every
+slot taken the oldest such connection is closed so the next client's retry
+gets in. **Since v1.15.1** a wrong `?token=` / `X-Timps-Token` is treated like
+a wrong password (500 ms, counted in the failed-login report); up to v1.15.0
+it got its `401` at once and without a log line. A browser tab still holding
+the per-boot token of an earlier timpsd run is counted the same way.
 
 ### The empty-credentials case (important for security questions)
 
@@ -773,7 +777,9 @@ Response body (same shape whatever the status):
   re-read the state with `GET /control`.
 
 **Request size limits.** The request line and headers must fit one
-**4096-byte** connection buffer; **since v1.10.1** the body may be up to
+**4096-byte** connection buffer (**since v1.15.1** a larger head gets
+`431 Request Header Fields Too Large`; before, it was served truncated, and a
+head ending in bare `\n\n` waited out the 5 s deadline); **since v1.10.1** the body may be up to
 **8192 bytes** regardless of them (before: 4096 minus the header bytes,
 roughly 3.5 KB, less with big cookies). A larger declared
 `Content-Length` is refused with **`413 Payload Too Large` / `body too large`**
@@ -983,7 +989,8 @@ Known limits to state plainly:
   (default `webrtc.port + 3`). `webrtc.port = 0` = one ephemeral port per
   session.
 - Access rules are `/control`'s (localhost / token / Basic-Digest).
-- Status codes the endpoint gives: `404` = not built, `503` =
+- Status codes the endpoint gives: `404` = not built, or built and enabled
+  but no DTLS certificate could be loaded (body `disabled`), `503` =
   `webrtc.enabled=0` or all slots taken, `426` = plaintext POST on a
   TLS-capable port with `webrtc.enabled=1`, `405` = wrong method.
 
@@ -1014,7 +1021,14 @@ State plainly:
   feature is on.
 - The trackers are third-party servers: they see the camera's public IP, the
   room hash and the SDP (local and public IPs). The STUN server (default
-  Google) sees the public IP. They cannot derive the key or forge an offer.
+  Google) sees the public IP. With the generated key (20 characters of
+  `[a-zA-Z0-9]`) they cannot derive the key or forge an offer. A hand-set key
+  may be as short as 8 characters; the room hash is one unsalted SHA-256 of
+  `"raptor:" + key` (raptor's wire format), so a short or guessable key can
+  be searched offline by a tracker operator. The tracker also relays the ICE
+  password, and DTLS runs without HelloVerifyRequest, so a tracker operator
+  can point a session's DTLS server flight at another address for up to 30 s
+  per answered offer (no media follows: the fingerprint check fails).
 - No TURN: a symmetric NAT (some mobile networks, CGNAT) can prevent the
   direct path; nothing relays media.
 - Audio is PCMU from `audio.codec2 = pcmu` (the WebRTC default), no libopus
@@ -1022,8 +1036,9 @@ State plainly:
   PT 0, which the browser's full offer has because share.js prefers PCMU. PCMA
   is not in that offer, so `audio.codec = pcma` gives video only. Without PCMU:
   Opus if built, else video only.
-- Talk-back (unreleased): `webtorrent.talk = 1` (default 0, live) in a build
-  with the backchannel and `audio.backchannel = 1` at boot answers the audio
+- Talk-back (since v1.15.0): `webtorrent.talk = 1` (default 0, live) in a
+  build with the backchannel, `audio.backchannel = 1` at boot and
+  `audio.spk_enabled = 1` answers the audio
   `sendrecv`; the viewer's Talk button then sends PCMU to the camera speaker.
   Whoever has the link can then also speak through the camera. Host-tested
   (`make test-wt-talk`) and tested on a T31 (OpenIMP) over a local tracker
@@ -1332,7 +1347,11 @@ above (`-H`: against the IMP headers of every SoC).
   the counter itself. **since v1.9.20** the hub counts the
   eviction itself, so a client wedged in `send()` shows up too - before, a
   consumer that never popped again was never counted. No config key either
-  way.
+  way. **since v1.15.1:** on a link that keeps overflowing, the recovery
+  interval doubles from 1 s up to 8 s (back to 1 s after a quiet 5 s + the
+  interval); the state is per stream, so other consumers and WebRTC PLIs wait
+  for it too, at most one GOP. An RTSP client skips the rest of a GOP it lost
+  frames from until the next keyframe (Lu-Fi/openimp#1611).
 - **A recording has a gap, then a second of smeared picture** — up to v1.9.18
   the recorder muxed the headless GOP after a queue overflow.
   **since v1.9.19** it freezes and resumes at the next keyframe,

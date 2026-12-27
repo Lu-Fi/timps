@@ -123,16 +123,24 @@ void        hub_request_idr_since(int src, int64_t since_us);
 
 /* Minimum spacing between IDRs forced by drop RECOVERY. One second is exactly
  * the cadence rtsp.c/httpd.c/record.c each already promised themselves, so a
- * single slow consumer heals no slower than before; what changes is that the
+ * first recovery heals no slower than before; what changes is that the
  * budget is now the STREAM's, not the consumer's, and N slow consumers can no
  * longer force N IDRs/s onto the one shared encoder. Deliberately not tied to
  * videoN.gop: at the fleet's gop=50 / fps=15-25 the natural GOP is 2-3.3 s, so
  * a GOP-length interval would have made recovery two to three times slower
  * than it is today for the common single-consumer case, which is a regression
  * the fleet would feel. No config key - recovery latency is not something an
- * operator should have to tune. */
+ * operator should have to tune. While overflows repeat the interval doubles up
+ * to HUB_IDR_RECOVERY_MAX_US; a quiet HUB_IDR_STORM_US + interval resets it
+ * (#1611, hub.c). */
 #ifndef HUB_IDR_RECOVERY_MIN_US
 #define HUB_IDR_RECOVERY_MIN_US (1000000LL)
+#endif
+#ifndef HUB_IDR_RECOVERY_MAX_US
+#define HUB_IDR_RECOVERY_MAX_US (8000000LL)
+#endif
+#ifndef HUB_IDR_STORM_US
+#define HUB_IDR_STORM_US (5000000LL)
 #endif
 /* A consumer healing from a fanqueue overflow. Rate-limited per stream against
  * every other consumer's recovery request (and against any start request, which

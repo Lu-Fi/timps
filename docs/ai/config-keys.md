@@ -89,7 +89,8 @@ HTTP, verified against `control_apply_json()` (`src/control.c`) and the
   `jpeg.*`, `events.*`, `webrtc.*`, `srt.*`, `sim.*`. The POST surface only
   knows `image`, `audio`, `general`, `daynight`, `osd`/`osd<S>`, `video`,
   `privacy`, `roi` (**since v1.10.0**), `sensor`, `motion`, `record`,
-  `timelapse`.
+  `timelapse`, `webtorrent` (in a `USE_WEBTORRENT` build), and the command
+  objects `speaker` and `testpattern` (never persisted).
 * **Individual keys inside a walked section that carry no `F_CTRL`:**
   `general.loglevel`, `general.imp_polling_timeout`, `general.osd_pool_size`,
   `general.client_queue_kb`, `general.fs_keepalive` (only `general.debug_modules` is POST-able);
@@ -109,9 +110,10 @@ A key in the second group **does** show up in the POST reply's `ignored` array
 `{"motion":{"on_motion":"/x"}}` answers `200` with
 `"ignored":["motion.on_motion"]`.
 
-`F_NOGET` marks fields `GET /control` never reads back. `F_SECVAL` (only
-`http.https` and `rtsp.tls`) makes an unparseable value log a loud WARN, because
-for those two keys a silent fall-through to `0` means *plaintext*.
+`F_NOGET` marks fields `GET /control` never reads back. `F_SECVAL`
+(`http.https`, `rtsp.tls` and `webtorrent.tls_verify`) makes an unparseable
+value log a loud WARN, because for those keys a silent fall-through to `0`
+means *plaintext* or *no certificate check*.
 
 ### 1.4 How to change a key
 
@@ -162,19 +164,30 @@ Notes on the POST surface:
 * A legacy flat top-level form still works for image keys only
   (`{"brightness":140}`) plus `{"force_mode":"night"|"day"}` →
   `image.running_mode`.
-* **POSTs persist.** `control_apply_json()` collects every *changed* key and
-  calls `config_write_keys(g_cfg_path, ...)` at the end of the request. Values
-  that did not change are not rewritten (deliberate flash-wear avoidance).
+* **POSTs persist.** `control_apply_json()` collects every *changed* key for
+  `config_write_keys(g_cfg_path, ...)`. Values that did not change are not
+  rewritten (deliberate flash-wear avoidance). **Since v1.10.1** the write is
+  rate-limited to once per 3 s: a change after a quiet 3 s and any request
+  with a restart-required key are written before the reply; further changes
+  inside the window are written together when it ends (≤ ~4 s, reply field
+  `pending`) or at shutdown. A request with a top-level `"persist":false`
+  (**since v1.13.0**) is applied live and never written.
 * At most **48** changed keys persist per request (`CTRL_MAX_CHG`). Beyond that
   the value is live but unsaved and the reply's `not_persisted` counter says so.
-  A failed config write (read-only or full flash) is counted there too, and the
-  next POST, even of the same value, retries it.
+  A failed config write (read-only or full flash) is counted there too. **Since
+  v1.15.1** the next POST of the same value retries a failed or still pending
+  write, and writes a value set earlier with `"persist":false`; up to v1.15.0
+  an unchanged value was skipped even when the file did not hold it.
 * The reply reports `accepted`, `changed`, `rejected`, `not_persisted`,
+  `pending`, `errors` (per-key codes, only when non-empty, see
+  [`error-codes.md`](error-codes.md)), `unsupported` (keys this SoC lacks),
   `deferred`/`deferred_keys` (changed keys that did **not** reach the running
   pipeline: `video*`/`sensor.*` graded per request, plus — **since v1.9.20** — every restart-only `audio.*`/`osd.*` global; on v1.9.19 only
   `video*`/`sensor.*` were ever listed), `applied` (effective, post-clamp values) and
   `ignored` (field names inside a known section that this build did not apply).
-* `null`, `undefined` and (for non-string fields) `""` are rejected. An empty
+* `null`, `undefined` and (for non-string fields) `""` are rejected, and
+  **since v1.15.1** a numeric field whose value is not a number in full
+  (`true`, `"abc"`, `"3M"`; error 101). `"12.0"` still counts as 12. An empty
   string on a **string** field means "clear this".
 * Non-config commands that ride the same endpoint and are **not** persisted:
   `{"record":{"active":1|0}}`, `{"record":{"clip":"/path.mp4","seconds":6}}`,
@@ -187,7 +200,8 @@ Notes on the POST surface:
 
 ### 1.5 Does timpsd rewrite /etc/timps.conf?
 
-Yes, on every `POST /control` that changed at least one key — but it is a
+Yes, after a `POST /control` that changed at least one key (at once or within
+the 3 s window of §1.4; never with `"persist":false`) — but it is a
 **merge, not a regeneration** (`config_write_keys()` in `src/config.c`):
 
 * Existing `key = ...` lines are replaced **in place**; file order is preserved.
@@ -197,7 +211,12 @@ Yes, on every `POST /control` that changed at least one key — but it is a
 * Later duplicate lines of a replaced key are dropped.
 * A line spelled with a legacy **alias** is matched by canonical name and
   replaced in place (so the file does not accumulate a stale alias line next to
-  the new canonical one).
+  the new canonical one). Up to v1.15.0 this held only for section keys, not
+  for `videoN.*`, `osd<S>.<N>.*`, `privacy<S>.<N>.*` and `roi<S>.<N>.*`, where
+  a later alias line reverted the POSTed value at the next start.
+* **Since v1.15.1** a line with a NUL byte or longer than 510 characters is
+  copied through whole and not parsed (as the loader does); before, it could
+  glue onto or eat the next line.
 * **An inline `# comment` on a rewritten key's line is lost**, because the whole
   line is regenerated as `key = value`. Comments on their own lines survive.
 * Values are re-quoted when needed (empty, or containing space, `#`, `"`, `'`,
@@ -212,13 +231,11 @@ Yes, on every `POST /control` that changed at least one key — but it is a
 
 `PLATFORM` values the `Makefile` has a branch for: **T10, T20, T21, T23,
 T30, T31, T32, T33, T40, T41, C100** (T32/T33 experimental, OpenIMP only,
-since v1.13.0). There is **no validation**: the `IMP_INC` selection
-ends in an `else` branch that falls back to the **T31** headers, so an unknown
-or misspelled `PLATFORM` builds silently against T31 headers while
-`-DPLATFORM_<X>` matches no `*_caps.h` condition. `T32`, `T33` and `A1` are **not** selectable
-PLATFORM values in this tree — a `T32`/`T33` mention exists only inside
-`isp_caps.h`'s `ISP_HAS_SENSOR_ATTR` condition and is unreachable; `A1` does not
-appear at all. A build with no `PLATFORM_*` macro (the x86 host sim) enables
+since v1.13.0). **Since v1.15.1** an unknown or misspelled `PLATFORM` stops
+the build with an error unless `IMP_INC` is given; before, it built silently
+against the T31 headers while `-DPLATFORM_<X>` matched no `*_caps.h`
+condition. `A1` is not a selectable
+`PLATFORM` value. A build with no `PLATFORM_*` macro (the x86 host sim) enables
 every capability so the WebUI can be exercised.
 
 ---
@@ -233,7 +250,7 @@ Section is readable via `GET /control`; only `debug_modules` is POST-able.
 | `general.debug_modules` | string[64] | `""` | — | **live** | Comma-separated module names forced to DEBUG regardless of `loglevel`, e.g. `HAL_ING,DAYNIGHT`. Live on purpose: restarting to enable debugging destroys the state you are trying to observe. |
 | `general.imp_polling_timeout` | int | `500` | 10..10000 | file-only, restart | ms, `IMP_*_PollingStream` timeout. `0` would make the video thread spin and the watchdog `SIGTERM` the daemon seconds after the first client — hence the floor of 10. |
 | `general.osd_pool_size` | int | `1024` | 1..1024 | file-only, restart | KB of IMP OSD pool. 1024 is the T-series maximum; larger is rejected by libimp anyway. |
-| `general.client_queue_kb` | int | `2048` | 128..8192 | file-only, restart | **Since v1.13.1.** Byte budget per client queue (RTSP, fMP4, MJPEG, WebRTC, SRT, recorder): a client that falls behind keeps at most this much video alive in RAM, then the oldest packets are dropped (the client sees a gap until the next keyframe). 2048 covers a GOP burst at high bitrates. 32 MB boards: ~384 (about 1 s at 3 Mbit/s); a weak Wi-Fi client then loses frames sooner. Was the compile-time `FQ_MAX_BYTES`, which still sets the fallback. |
+| `general.client_queue_kb` | int | `2048` | 128..8192 | file-only, restart | **Since v1.13.1.** Byte budget per client queue (RTSP, fMP4, MJPEG, WebRTC, SRT, recorder): a client that falls behind keeps at most this much video alive in RAM, then the oldest packets are dropped (the client sees a gap until the next keyframe). 2048 covers a GOP burst at high bitrates. For RTSP the 64-slot queue (`MS_RTSP_QCAP`) usually binds first, so a larger value does not help a weak RTSP link. 32 MB boards: ~384 (about 1 s at 3 Mbit/s); a weak Wi-Fi client then loses frames sooner. Was the compile-time `FQ_MAX_BYTES`, which still sets the fallback. |
 | `general.fs_keepalive` | int or word | `1` | -1..1 | file-only, restart | **since v1.10.0; default `1` since v1.12.0** (before: `-1`/auto). `-1` or `auto`, `0` or `off`/`false`/`no`, `1` or `on`/`true`/`yes`; numbers outside -1..1 are clamped, anything else logs a warning and runs auto (`-1`), which with the default `1` means a typo turns the keepalive **off** outside OpenIMP T23/T40/T41. On: `ing_start()` holds every video FrameSource (and the dedicated `jpeg.*` one) enabled until the daemon stops: no FrameSource is disabled at runtime except at start/stop (and on a kept channel whose `EnableChn` failed, which is retried); encoders stay on-demand. **since v1.10.1** this includes the video watchdog, which only restarts the encoder. **Auto resolves to on only for `USE_OPENIMP` builds on T23, T40 and T41** (T23/T41: a FrameSource disable/enable while the sensor streams can hang the SoC; T40, **since v1.11.0**: the AE stops without frames, so day/night read a frozen exposure), off on every vendor-libimp build and on T10/T20/T21/T30/T31/T40 with OpenIMP. The resolved value is `caps.framesource.keepalive` in `GET /control` (`caps.framesource.cfg` is the raw value) and the start-up line `framesource keepalive on|off (general.fs_keepalive=N[, auto])`. See pitfalls below and `dev_notes/FS_KEEPALIVE_2026-10.md`. |
 | `general.syslog` | bool | `1` | — | file-only, restart | **Not a stored field** — handled as a side effect in `set_kv()` (`log_set_syslog()`). Never appears in `GET /control` and cannot be POSTed. `0` = stdout only, no `logread`. |
 | `general.trace` | int (bitmask) | `0` | unclamped | file-only, restart | Developer send-pipeline tracing. Bits: `1` per-AU gap/age/send, `2` per-write timing, `4` fanqueue backlog, `8` periodic summary, `15` = all. **Only does anything in a `USE_TRACE=1` build**; parsed and ignored otherwise. Side-effecting key like `general.syslog`: no table entry, no `F_CTRL`, not in `?fields=1`. |
@@ -281,17 +298,20 @@ Pitfalls
 
 ## 3. `sensor.*`
 
-The first five keys are `F_CTRL` (POST-able) but **restart** — they are consumed at
-the next ISP init only. `ing_control()` logs `persisted, applies on restart` and
-the POST reply lists them under `deferred`. The six board-wiring keys below
-them (**since v1.10.0**) are **file-only** (no `F_CTRL`: a wrong bus
-or pin over HTTP would crash-loop the ISP) and restart-applied; GET `/control`
-shows them read-only in the `sensor` object.
+`sensor.fps`, `sensor.width` and `sensor.height` are `F_CTRL` (POST-able);
+width and height apply at the next ISP init only (`ing_control()` logs
+`persisted, applies on restart` and the POST reply lists them under
+`deferred`). `sensor.model` and `sensor.i2c_addr` are **file-only since
+v1.15.1** (POST: `ignored`, error 103): a wrong one fails `AddSensor` on every
+start, and `/control` only comes up after the HAL, so it could not be undone
+over HTTP. The six board-wiring keys below them (**since v1.10.0**) are
+file-only for the same reason. All are shown read-only in the `sensor` object
+of GET `/control`.
 
 | Key | Type | Default | Range | Apply | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `sensor.model` | string[64] | *(unset)* → autodetect | — | restart | Sensor driver name, e.g. `gc2053`. |
-| `sensor.i2c_addr` | int | *(unset)* → autodetect | 0..0x7F | restart | Alias `sensor.i2c_address`. Hex (`0x37`) accepted. |
+| `sensor.model` | string[64] | *(unset)* → autodetect | — | file-only, restart | Sensor driver name, e.g. `gc2053`. POST-able up to v1.15.0. |
+| `sensor.i2c_addr` | int | *(unset)* → autodetect | 0..0x7F | file-only, restart | Alias `sensor.i2c_address`. Hex (`0x37`) accepted. POST-able up to v1.15.0. |
 | `sensor.fps` | int | *(unset)* → autodetect, **capped** | 0..120 | live (POST, **since v1.13.0**; `0` = auto: restart) | **Since v1.13.0** a POSTed value > 0 retimes the running sensor (`IMP_ISP_Tuning_SetSensorFPS`) without a restart; the log line `sensor fps: requested N, driver holds n/d` shows what the driver took, and a refused set falls back to "applies on restart". Streams keep their `videoN.fps` setting and simply get fewer frames when the sensor runs slower; the frame-rate conversion of a stream below the sensor rate is not re-derived (unmeasured). With `"persist":false` the value is not written (board day/night hooks). `0` = auto. **since v1.9.19:** the autodetected value is capped at **30** (`SENSOR_AUTO_FPS_CAP` in `src/config.c`); **since v1.9.20** the cap is raised to the fastest *enabled* `videoN.fps` when that is higher, so a stream configured above 30 still gets its frames. An explicit value is used as given. Before v1.9.19 the driver's `max_fps` was taken verbatim. |
 | `sensor.width` | int | *(unset)* → autodetect | 0..8192 | restart | `0` = auto. On T10/T20/T21/T30 the driver's `/proc/jz/sensor` size is often empty until the sensor runs; since v1.10.0 the HAL reads it again after `IMP_ISP_EnableSensor` (before the first channel) instead of keeping video0's size as the sensor size. |
 | `sensor.height` | int | *(unset)* → autodetect | 0..8192 | restart | `0` = auto. |
@@ -553,13 +573,13 @@ internal channel wiring, deliberately not exposed over HTTP.
 | `gop` | int | `50` / `50` | 1..1000 | restart | The real keyframe interval (`rcAttr.maxGop` / `gopAttr.uGopLength`). |
 | `max_gop` | int | `60` / `60` | 1..1000 | **no effect** | **RESERVED and IGNORED.** No HAL consumes it; the keyframe interval comes from `gop`. A non-zero value logs one WARN per session. Parsed, clamped, persisted and echoed purely for compatibility. |
 | `profile` | int | `2` / `2` | 0..2 | restart | `0` baseline, `1` main, `2` high. |
-| `qp` | int | `35` / `35` | 1..51 | live on classic SoCs only | **Only consumed when `rc_mode = fixqp`** (it becomes `iInitialQP` / `attrH264FixQp.qp`). Under CBR/VBR/smart/capped_* it has no consumer at all — use `min_qp`/`max_qp` there. Deliberately **not** live on T31/C100/T40/T41: `SetChnAttrRcMode` writes it into the struct the next Get reads back but never re-programs the running channel (measured on T31X). |
+| `qp` | int | `35` / `35` | 1..51 | live on classic SoCs only | **Only consumed when `rc_mode = fixqp`** (it becomes `iInitialQP` / `attrH264FixQp.qp`). Under CBR/VBR/smart/capped_* it has no consumer at all — use `min_qp`/`max_qp` there. Deliberately **not** live on T31/C100/T40/T41: `SetChnAttrRcMode` writes it into the struct the next Get reads back but never re-programs the running channel (measured on T31X). A very low `qp` gives frames that do not fit the 1 MiB assembly buffer (`MS_AU_BUF_MAX`; 2 MiB + 64 KiB on T23 builds): T20 at 1080p with `qp = 1` passes 1 MiB, and timps drops such frames (`encoder.<n>.au_drops`, log `AU exceeds max buffer`), the P-frames after a drop decode blocky until the next IDR. CBR at normal bitrates stays well below. |
 | `min_qp` | int | `20` / `20` | 1..51 | **live** everywhere | |
 | `max_qp` | int | `45` / `45` | 1..51 | **live** everywhere | A **soft** ceiling on the classic rate control (T10/T20 family, vendor libimp and OpenIMP alike): when a GOP needs more than ~3x its bit budget the encoder lifts the ceiling to its own `new_max_qp` (51) - set only by `IMP_Encoder_SetChnRcTrigLevel`, which timps does not call. So `max_qp` holds in normal scenes, but at a starved `bitrate` the stream keeps the target rather than the quality bound. |
 | `quality_lvl` | int | `2` / `2` | 0..7 | live on classic SoCs; **no effect** on T31/C100/T40/T41| VBR/Smart: `minBitRate = bitrate * quality[lvl]`. No new-API equivalent exists anywhere; the HAL warns once if it deviates from the default. |
 | `change_pos` | int | `80` / `80` | 50..100 | live on classic SoCs; **no effect** on T31/C100/T40/T41| VBR/Smart: % of bitrate above which QP is raised. |
 | `i_bias_lvl` | int | `0` / `0` | -3..3 | live on classic SoCs and T31/C100; **no effect at all** on T40/T41 | VBR+CBR I-frame QP bias. `ENC_HAS_QPIPDELTA` is defined for **T31/C100 only** (`src/hal/hal_ingenic.c`): T40 and T41 have no `IMP_Encoder_SetChnQpIPDelta` and no new-API struct field, so the value is parsed, clamped, persisted, echoed and **ignored** (one WARN per session). A restart does not help. |
-| `fluc_lvl` | int | `0` / `0` | 0..4 | **never live anywhere**; classic-SoC restart only | **H.265 only** — the H.264 rc structs have no `flucLvl` field. It is written into `attrH265Vbr`/`attrH265Cbr` in `classic_rc_fill()` and nowhere else, so: no effect on T31/C100/T40/T41 (no new-API equivalent), and inert on T10/T20/T23 because `codec = h265` is coerced away there. On T21/T30 it reaches the struct at channel creation. A T21 H.265 channel is restart-bound; on a T30 H.265 channel (**since v1.12.0** live rc) the live re-fill takes `fluc_lvl` from the boot snapshot, so it still applies only after a restart. |
+| `fluc_lvl` | int | `0` / `0` | 0..4 | **never live anywhere**; classic-SoC restart only | **H.265 only** — the H.264 rc structs have no `flucLvl` field. It is written into `attrH265Vbr`/`attrH265Cbr` in `classic_rc_fill()` (on T32/T33, experimental, the CBR fill writes `flucLvl` for both codecs), so: no effect on T31/C100/T40/T41 (no new-API equivalent), and inert on T10/T20/T23 because `codec = h265` is coerced away there. On T21/T30 it reaches the struct at channel creation. A T21 H.265 channel is restart-bound; on a T30 H.265 channel (**since v1.12.0** live rc) the live re-fill takes `fluc_lvl` from the boot snapshot, so it still applies only after a restart. |
 | `mbrc` | bool | `0` / `0` | `0`, `1` | restart (POST-able, listed in `deferred`) | **T20 only; since v1.12.0.** Macroblock-level QP control: `IMP_Encoder_SetMbRC(chn, mbrc)` right after the encoder channel is created (bound weak; a libimp without it skips the call). Both the vendor T20 libimp and OpenIMP (since 2026-11) run it **on** unless told otherwise, so the default `0` changes the vendor stack's picture too: the first IDR at a low `bitrate` comes out coarser. `1` costs a lot of CPU — measured on a T20 with OpenIMP, one RTSP client, 1080p15 main + 360p sub: streamer ~35 % with it vs ~7 % without (720p: ~20 % vs ~7 %). Accepted, persisted and ignored on every other SoC. Not in `caps.video_live`. |
 | `rotation` | enum/int | `0` / `0` | `0`, `90`, `270`, plus `180` on T40/T41; legacy `1`→90, `2`→270 | restart | See the prose below. Unsupported values coerce to `0` with a warning. |
 | `buffers` | int | `2` / `2` | 1..8 | restart | IMP `nrVBs`. Setting it explicitly also sets an internal `buffers_explicit` flag, so the T31 safety clamp trusts your value instead of overriding it. The clamp gate is exactly `chn == 0 && isp_ch0_pre_dequeue_time != 0` (unreadable counts as active) — **scaled or not**; the older "non-scaled channel" theory was superseded in 2026-08. With the flag set the HAL warns and leaves `nrVBs` alone, which is why an explicit `buffers = 2` is *not* the same as omitting the line. |
@@ -579,7 +599,7 @@ other live exception; it is not a rate-control key, so it is not in
 
 | Platform | `video_live` keys |
 | --- | --- |
-| T10 T20 T21 T23 T30 (classic rc API; on T30 also for H.265 streams since v1.12.0) | `rc_mode`, `bitrate`, `qp`, `min_qp`, `max_qp`, `quality_lvl`, `change_pos`, `i_bias_lvl` |
+| T10 T20 T21 T23 T30 T32 T33 (classic rc API, H.264 streams; on T30 also for H.265 streams since v1.12.0) | `rc_mode`, `bitrate`, `qp`, `min_qp`, `max_qp`, `quality_lvl`, `change_pos`, `i_bias_lvl` |
 | T31, C100 | `bitrate`, `min_qp`, `max_qp`, `i_bias_lvl` |
 | T40 | `bitrate`, `min_qp`, `max_qp` |
 | T41 | `bitrate`, `min_qp`, `max_qp` |
@@ -792,7 +812,7 @@ marked `noget`, so `GET /control` never echoes it either.
 
 | Key | Type | Default | Range | Apply | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `jpeg.enabled` | bool | **`0`** | — | file-only, restart | Off by default. The per-stream piggyback encoders (`videoN.jpeg`, default on) normally cover snapshots and the WebUI thumbnail; this dedicated channel is the old "stream2". |
+| `jpeg.enabled` | bool | **`0`** | — | file-only, restart | Off by default. The per-stream piggyback encoders (`videoN.jpeg`, default on) normally cover snapshots and the WebUI thumbnail; this dedicated channel is the old "stream2". It has no OSD and cannot draw privacy masks: **since v1.15.1** it hands out no frame and writes no `jpeg.snapshot_path` while any `privacyN.M.enabled` is set (one WARN `dedicated JPEG channel withheld`); snapshots and MJPEG then come from a piggyback encoder, or fail if there is none. Up to v1.15.0 its pictures were unmasked. |
 | `jpeg.width` | int | `640` | 64..4096 | file-only, restart | |
 | `jpeg.height` | int | `360` | 64..4096 | file-only, restart | |
 | `jpeg.quality` | int | `75` | 1..100 | file-only, restart | |
@@ -1151,7 +1171,7 @@ Every key is `F_CTRL` and the running recorder reads them **live** — no restar
 | `record.segment_s` | int | `60` | 0..86400 | live | `0` = single file, no rotation. Alias `record.segment`. |
 | `record.pre_roll_s` | int | `3` | 0..60 | live | Motion mode: buffered seconds kept before the trigger. Alias `record.pre_roll`. |
 | `record.post_roll_s` | int | `10` | **1..300** | live | Alias `record.post_roll`. **Floor is 1, not 0, deliberately:** motion-triggered recording gates on `last_ms < post_roll_s*1000`, which at 0 is never true even for the triggering event, so `mode=motion` would record nothing at all with `enabled:true` and no warning. |
-| `record.min_free_mb` | int | `200` | 0..1048576 | live | Delete oldest segments until at least this much is free. |
+| `record.min_free_mb` | int | `200` | 0..1048576 | live | Delete oldest segments until at least this much is free. Only files under `<record.dir>/<hostname>/records` are deleted; **since v1.15.1** directories left empty are removed on the next prune walk, a failed delete (read-only card) stops recording with `last_error` and retries after 5 s, and an unreachable target names other `<record.dir>/<host>/records` trees (a renamed camera) in the log. |
 | `record.audio` | bool | `1` | — | live | Mux audio into the recording when available. |
 
 Non-config commands on the same section (not persisted):
@@ -1176,7 +1196,7 @@ Requires `USE_TIMELAPSE` (`BR2_PACKAGE_TIMPS_TIMELAPSE`, default y). Every key i
 | `timelapse.dir` | string[128] | `/mnt/mmcblk0p1` | — | live | Shots land under `<dir>/<hostname>/timelapses/`. Same root-filesystem refusal as `record.dir` (**since v1.9.28**). |
 | `timelapse.name` | string[96] | `%Y%m%d/%H/%Y%m%dT%H%M%S` | — | live | strftime template, `.jpg` appended. |
 | `timelapse.interval_s` | int | `60` | 1..INT_MAX | live | Alias `timelapse.interval`. |
-| `timelapse.keep_days` | int | `7` | 0..3650 | live | `0` = keep forever. **since v1.9.28** clamped to 3650 (was 0..INT_MAX; a huge value overflowed the cutoff on 32-bit `time_t` and pruned everything). Files with a pre-2025 (pre-NTP) mtime are never age-pruned. |
+| `timelapse.keep_days` | int | `7` | 0..3650 | live | `0` = keep forever. **since v1.9.28** clamped to 3650 (was 0..INT_MAX; a huge value overflowed the cutoff on 32-bit `time_t` and pruned everything). Files with a pre-2025 (pre-NTP) mtime are never age-pruned. **Since v1.15.1** a camera that has not synced its clock yet prunes the shots of the current run by their age as long as no clock step is seen. |
 
 Pitfall: a `timelapse.channel` pointing at a stream whose `videoN.jpeg` is off
 (or that was boot-disabled) falls back rather than failing loudly.
@@ -1202,7 +1222,7 @@ tick) **except**:
 | Key | Type | Default | Range | Apply | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `daynight.enabled` | bool | `1` | — | live | `0` = manual mode; the thread idles and nothing forces the ISP mode. |
-| `daynight.mode` | enum | `auto` | `auto`, `schedule`; legacy `sensor`→auto, `time`/`sun`→schedule. From the **file**, an unknown token logs a warning and falls back to `auto`; from **POST** it is rejected. | live (hand-validated) | `auto` = the automaton below (the calendar is not used). `schedule` = the calendar decides outright: no sensor, no looks, two IR-cut clicks a day. Only matters when `enabled=1`. |
+| `daynight.mode` | enum | `auto` | `auto`, `schedule`; legacy `sensor`→auto, `time`/`sun`→schedule. From the **file**, an unknown token logs a warning and falls back to `auto`; from **POST** it is rejected. | live (hand-validated) | `auto` = the automaton below (the calendar is not used). `schedule` = the calendar decides outright: no sensor, no looks, two IR-cut clicks a day. Only matters when `enabled=1`. **since v1.15.1** `schedule` switches only after the first clock sync (`/run/sync_success`, written by thingino's `ntpd_callback`, or a clock step > 2 s): thingino boots on the firmware build time. Until then nothing is switched and the log says `mode=schedule: waiting for the first clock sync`. |
 | `daynight.time_night_start` | string[6] | `""` | `"HH:MM"` local, **unvalidated** at parse | live | Night at/after this time. Empty = that edge unset. **since v1.9.28** a window the calendar cannot use (one edge set, a malformed value, or both edges equal) is ignored with one startup WARN, and the sun calendar is used if a location is set. |
 | `daynight.time_day_start` | string[6] | `""` | `"HH:MM"` local, **unvalidated** | live | Day at/after this time. The window may wrap past midnight. |
 | `daynight.sun_latitude` | float | `0.0` | -90..90 | live | Degrees, +N/−S. |
@@ -1217,13 +1237,13 @@ tick) **except**:
 | `daynight.color_pct` | int | `3` | 0..50 | live | **since v1.11.0.** At night: when the colour of the illuminator-lit picture (global R/G or B/G of the ISP's AWB statistics) moves this many percent from its value after the last look and stays there 20 s, look at once (log `look (color)`). Read every 5 s at night (after start also outside it, until the first success, at most 30 reads). Catches a weak lamp that barely moves the lit level (measured with a 30 % bulb: Eufy B/G −4 % at an unchanged exposure, Wyze Pan B/G +5.5 %; an unchanged scene stays within 0.5 %). Only starts a look (8 s dark, no click); the look decides as always. At most one colour look per 5 min, the gap doubles (10, 20 … up to 45 min) while no timer look happens in between, so a person moving in view costs at most 4 extra looks (32 s dark) in the first hour and then none beyond the 45-min rhythm. `0` = off. Needs a switchable illuminator and a libimp with per-zone AWB statistics: T40/T41 vendor, T23/T31/C100 vendor, T10/T20 OpenIMP, T23/T31 OpenIMP only with a libimp that exports `OpenIMP_Cap_AwbZone` (agg-38+), T40/T41 OpenIMP only with one that exports `OpenIMP_Cap_AwbStatistics`; elsewhere `daynight.color_trigger` reads `"unavailable"` and nothing happens. Device-tested only on T40 vendor (Eufy) and T20 OpenIMP (Wyze Pan); the other paths are unverified. **Since v1.12.0** a colour look whose lit level already sits at the bar is skipped (`look (color) skipped`), and one while the lit level is below the reference without a 10 s step is judged as a creep (jump bar), not with `day_gain`. |
 | `daynight.heartbeat_s` | int | `14400` (4 h) | 300..604800 | live | Check interval at night for cameras **without** a switchable illuminator. Also caps the look interval (45 min) of the others. **Since v1.11.0** a camera whose colour trigger works (`daynight.color_trigger` "on") looks only every 6 h: jump and colour watch the night, the timer is a backstop. Colour-look gaps still stop at 45 min. |
 | `daynight.heartbeat_max_s` | int | `64800` (18 h) | 300..604800 | live | The longest night without a day-pipeline reading: then a check runs regardless of looks and lockouts. Bounds a wrong night. **Since v1.12.0** 18 h; before 43200 (12 h), shorter than a winter night, so the guarantee check failed every morning before dawn (one click pair per camera). |
-| `daynight.interval_ms` | int | `2000` | 100..60000 | live | Sample interval. The exposure index needs a `/proc` scrape per tick (integration time has no IMP API). |
+| `daynight.interval_ms` | int | `2000` | 100..60000 | live | Sample interval. The exposure index needs a `/proc` scrape per tick. Where the scrape publishes no integration-time maximum (T20, vendor T21) the IMP reading (`IMP_ISP_Tuning_GetExpr`) decides; elsewhere it is read as a shadow value for the trace. |
 | `daynight.history_s` | int | `0` | 0..172800 (48 h) | live | In-RAM decision-history ring for the WebUI tuning graph, in seconds of retention. `0` = off; nothing is allocated until a sample is pushed. One 16-byte sample per period, so the 48 h ceiling costs ~270 KiB. |
 | `daynight.ir_idle_off` | int | `0` | 0..1 | live | **since v1.10.0.** Idle-Dark: at night, once no picture consumer (video/JPEG hub subscriber: RTSP, WebRTC, fMP4, MJPEG, SRT, snapshot, timelapse, recorder; plus the motion FrameSource pin and a set `jpeg.snapshot_path`) has been present for `ir_idle_linger_s`, switch only the IR illuminator off (IR-cut and ISP stay in night) and keep reading the scene without it. **Only effective with the FrameSource keepalive** (`general.fs_keepalive`, default `1` since v1.12.0; auto = on only for OpenIMP T23/T40/T41); otherwise one WARN and `daynight.ir_idle.reason = "keepalive"`. Also needs auto mode (`daynight.mode = auto`), a working `daynight.irprobe_cmd` and a `timps-irprobe` with the `idle`/`state` verbs. What happens: the LED goes off and the scene is read without it like a look that lasts: below the bar for 30 s → a check (one click, nobody is watching); the first consumer gets the LED within one hook call (a kick, not the next tick). JPEG grabs (`/snapshot.jpg`, timelapse) right after that wake are held up to ~3.5 s (max 5 s) for the AE; streams are not held, their first 1-4 s are dark or settling. Setting it to 0 by POST, `daynight.enabled = 0`, `mode = schedule` and a stop give the LED back. Status: `daynight.ir_idle` in `GET /control` / `/events`. |
 | `daynight.ir_idle_linger_s` | int | `60` | 0..3600 | live | **since v1.10.0.** How long after the last picture consumer the illuminator may go off; a consumer inside it is not an event (covers 10 s snapshot polling and DESCRIBE→PLAY). A poll slower than the linger costs one LED on/off pair and one held snapshot per poll. Keep it **longer than `timelapse.interval_s`**: with both at 60 the linger can run out on the tick before each shot, giving one LED on/off pair per shot (set e.g. 90). |
 | `daynight.switch_cmd` | string[64] | `daynight` | — | **file-only**, `F_NOGET` | Board script, run as `<cmd> day\|night` via `vfork()`+`execlp()` (no shell; `fork()` on v1.9.19). **Unlike `motion.on_motion`, this one *does* search `PATH`** — `execlp`, not `execve` — which is why the bare default `daynight` works. Same for `daynight.irprobe_cmd`. |
 | `daynight.isp_path` | string[128] | `/proc/jz/isp/isp-m0` | — | **file-only**, `F_NOGET` | ISP exposure proc file that is scraped. **Since v1.11.0** never read on vendor T21 (libimp 1.0.33 with the vendor tx-isp-t21): that driver corrupts the kernel heap on a proc read (an oops killed the day/night thread on a PC420); the exposure comes from IMP only (`GetTotalGain`, `GetExpr`), logged once at start. The ISP mode readback and the AE-limit test from the dump are then unavailable there. |
-| `daynight.irprobe_cmd` | string[64] | `timps-irprobe` | — | **file-only**, `F_NOGET` | Run as `<cmd> on\|off` (a look) and, for Idle-Dark, `<cmd> idle\|state` (`idle`: LED off with a 15 min failsafe that the 10 min re-assert renews; `state` prints `on`/`off`). Empty: no looks; the camera checks like one without a switchable illuminator. Two failures in a row turn looks off for the session. **Since v1.13.0** a failed look goes straight to a check (outside a lockout) instead of waiting for the next look. A camera without an IR illuminator should set it empty. |
+| `daynight.irprobe_cmd` | string[64] | `timps-irprobe` | — | **file-only**, `F_NOGET` | Run as `<cmd> on\|off` (a look) and, for Idle-Dark, `<cmd> idle` (LED off with a 15 min failsafe that the 10 min re-assert renews). The hook also knows `state` (prints `on`/`off`); timps does not call it. Empty: no looks; the camera checks like one without a switchable illuminator. Two failures in a row turn looks off for the session. **Since v1.13.0** a failed look goes straight to a check (outside a lockout) instead of waiting for the next look. A camera without an IR illuminator should set it empty. |
 | `daynight.trace_path` | string[128] | `""` | — | **file-only**, `F_NOGET` | Opt-in CSV decision-trace recorder, one line per N samples (about 32 KB/h). Past 256 KB (**since v1.11.0**, before: 1 MB) it is rotated once to `<path>.1` (the old `.1` is overwritten), so it never holds more than 512 KB of RAM. **Must live on tmpfs** (`/tmp`, `/run`) — a LOGW reminds you if the path does not look like tmpfs. |
 
 ### How the decision works (needed to answer tuning questions)
@@ -1403,7 +1423,8 @@ the old constants.
     2026-10 on). An older hook answers `idle` with exit 1/2: one WARN,
     `reason = "hook"`, the LED is left alone. A white light enabled in
     `daynight.controls` makes the hook refuse (exit 3): `reason =
-    "white_light"`.
+    "white_light"`. That verdict holds until `daynight.enabled` goes 0 -> 1
+    (**since v1.15.1**; before, until a timps restart).
   - While idle-dark, a check (one click) runs when the reading without the LED
     stays below the bar for 30 s; nobody is watching.
   - To turn it off: POST `{"daynight":{"ir_idle_off":0}}`; the LED comes back
@@ -1612,7 +1633,7 @@ offer's own PT when the relayed offer lists PCMU/PCMA. A PCMA-only camera
 PCMA. Otherwise: Opus when `audio.codec = opus` in a `USE_STREAM_OPUS` build,
 else the audio m-section gets port 0 (video only, `webtorrent.audio = "none"`).
 
-Talk-back (`webtorrent.talk = 1`, unreleased): when the answer carries PCMU
+Talk-back (`webtorrent.talk = 1`, since v1.15.0): when the answer carries PCMU
 and the offer's audio is `sendrecv` (share.js offers it so), the answer says
 `a=sendrecv`, the viewer page shows its Talk button and the browser sends PCMU
 RTP on the same DTLS-SRTP session. timps checks the SRTP tag and a 64-packet
@@ -1653,7 +1674,7 @@ Requires `USE_SRT` (`BR2_PACKAGE_TIMPS_SRT`, default **n**). Whole section is
 | `srt.mode` | string[16] | `listener` | `listener`, `caller`; anything else → listener (validated in `srt.c`, not by the config table) | file-only, restart | `caller` dials out — for cameras behind NAT or on unreliable uplinks. |
 | `srt.host` | string[64] | `""` | — | file-only, restart | Caller mode: remote host/address. |
 | `srt.streamid` | string[64] | `""` | — | file-only, restart | Listener: **required** STREAMID. Caller: STREAMID to present. |
-| `srt.passphrase` | string[64] | `""` | — | file-only, restart | Optional AES passphrase (10..79 chars, else SRT refuses to run); `""` = none. **since v1.9.28** a listener with no passphrase while `rtsp.user`/`http.user` is set logs `SRT port N has NO access control - set srt.passphrase (10-79 chars)` at start: it serves video to anyone, whatever the other credentials demand. |
+| `srt.passphrase` | string[64] | `""` | — | file-only, restart | Optional AES passphrase (10..79 chars for libsrt, but the field holds at most 63, so 10..63; shorter makes SRT refuse to run); `""` = none. **since v1.9.28** a listener with no passphrase while `rtsp.user`/`http.user` is set logs `SRT port N has NO access control - set srt.passphrase (10-79 chars)` at start: it serves video to anyone, whatever the other credentials demand. |
 
 ---
 
@@ -2048,4 +2069,4 @@ state: <https://lu-fi.github.io/openimp/feature-matrix.html>.
 | **T31** | The `isp_ch0_pre_dequeue_time` one-buffer gate on framechan0 — see `videoN.buffers` in §5. | `src/hal/hal_ingenic.c` |
 | **all** | **Since v1.10.0** encoder ROI and ISP FrontCrop are tiered per SoC and libimp flavour (`caps.roi.tier`, `caps.fcrop.tier`): only OpenIMP T10/T20/T21 ROI and FrontCrop, OpenIMP T31 ROI (`SetChnRoiAttr`) and, **since v1.12.0**, OpenIMP T30 ROI (family A) are device-tested (by the OpenIMP maintainer). T23 has no ROI before v1.10.1; since v1.10.1 OpenIMP T23 ROI is `effective` when the libimp exports `OpenIMP_Cap_T23HelixRoi`. T23/T31 OpenIMP FrontCrop is `effective` and live when the driver has `fcrop_upscale_pct` (open-tx-isp b15ef235), otherwise experimental (T23 start-only, needs 3cf9bdac+). Table in §10a. | `src/roi_caps.h` |
 | **T23, T40, T41 with `USE_OPENIMP`** | `general.fs_keepalive = -1`/`auto` resolves to **on** (T23/T41 since v1.10.0, T40 since v1.11.0); everywhere else it resolves to off. Up to v1.11.1 auto was the default; **since v1.12.0** the default is `1` on every SoC, so the FrameSources run from start to stop everywhere, `framesource N disabled (idle)` does not appear and day/night kicks are no-ops. A misspelt value parses as auto and turns the keepalive off outside these three. | `src/hal/fs_ref.h` (`FS_KEEPALIVE_AUTO`) |
-| **T23, T40, T41 with `USE_OPENIMP`** | Up to v1.11.1 the only SoCs where `daynight.ir_idle_off` could become available without touching `general.fs_keepalive` (it needs the keepalive). **Since v1.12.0** the keepalive is on by default everywhere, so `reason = "keepalive"` appears only with `0` or auto on other SoCs; Idle-Dark is untested on the other SoCs. | `src/dn_idle.h`, `src/daynight.c` |
+| **T23, T40, T41 with `USE_OPENIMP`** | Up to v1.11.1 the only SoCs where `daynight.ir_idle_off` could become available without touching `general.fs_keepalive` (it needs the keepalive). **Since v1.12.0** the keepalive is on by default everywhere, so `reason = "keepalive"` appears only with `0` or auto on other SoCs; Idle-Dark is untested on the other SoCs. | `src/daynight.c` |

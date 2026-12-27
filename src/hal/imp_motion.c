@@ -252,10 +252,12 @@ static void *motion_thread(void *arg)
         hooks_reap(g_hcfg->motion.on_motion);
         if (IMP_IVS_PollingResult(g_chn, 1000) < 0){
             motion_note_miss(&stall_since_ms);
+            usleep(10000);   /* an error that returns at once must not spin */
             continue;
         }
         if (IMP_IVS_GetResult(g_chn, (void**)&result) < 0){
             motion_note_miss(&stall_since_ms);
+            usleep(10000);
             continue;
         }
         if (stall_since_ms){

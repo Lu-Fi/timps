@@ -547,8 +547,8 @@ void config_defaults(ms_config *c)
     c->daynight.heartbeat_s=14400;
     c->daynight.heartbeat_max_s=64800;
     /* 2000 ms, not the old 500: the exposure index needs the /proc scrape on
-     * every decision tick (the integration time has no IMP API), and no
-     * confirmation window in the automaton is shorter than 8 s. This is still
+     * every decision tick (GetExpr decides only where the scrape lacks a
+     * maximum), and no confirmation window in the automaton is shorter than 8 s. This is still
      * well under half the scrape rate the pre-2026-07-31 code ran at. */
     c->daynight.interval_ms=2000;
     copystr(c->daynight.switch_cmd,"daynight",sizeof c->daynight.switch_cmd);
@@ -665,17 +665,18 @@ enum {
       (int)sizeof ((TT*)0)->fld }
 
 #define TT ms_sensor_cfg
-/* every sensor.* key is F_CTRL (POST-able), matching the old SENSOR[] array
- * in control.c verbatim: persist-only (applied at the next ISP init), like
- * videoN.*. */
+/* fps/width/height are F_CTRL (persist-only, applied at the next ISP init,
+ * like videoN.*). model and i2c_addr are file-only: a wrong one persisted by
+ * POST fails AddSensor on every start, and httpd only comes up after the HAL,
+ * so /control could not undo it. */
 static const cfg_field sensor_fields[] = {
-    FS("model",     0,             model, F_CTRL),
+    FS("model",     0,             model, 0),
     /* F-01: sensor.* is POSTable via /control and persists to timps.conf, so a
      * garbage numeric (e.g. width=70000, i2c_addr=-5) would survive a reboot and
      * feed bad values into the ISP init -> respawn crash-loop (the registry
      * override at config_finalize only guards sensor.model, not the numerics).
      * Clamp like videoN.*; lo=0 keeps 0 meaning "auto". */
-    F ("i2c_addr",  "i2c_address", i2c_addr, T_INT, F_CTRL, 0,0x7F),
+    F ("i2c_addr",  "i2c_address", i2c_addr, T_INT, 0,      0,0x7F),
     F ("fps",       0,             fps,      T_INT, F_CTRL, 0,120),
     F ("width",     0,             width,    T_INT, F_CTRL, 0,8192),
     F ("height",    0,             height,   T_INT, F_CTRL, 0,8192),
@@ -1404,10 +1405,26 @@ static const cfg_section *section_find(const char *key, const char **field)
 
 static void key_canonical(const char *key, char *out, size_t cap)
 {
-    const char *fname = NULL;
+    int si, ii;
+    const char *fname = osd_key(key, &si, &ii);
+    const cfg_field *f = NULL;
+    if (fname) f = field_find(osd_item_fields, NF(osd_item_fields), fname);
+    else if ((fname = privacy_key(key, &si, &ii)))
+        f = field_find(privacy_fields, NF(privacy_fields), fname);
+    else if ((fname = roi_key(key, &si, &ii)))
+        f = field_find(roi_fields, NF(roi_fields), fname);
+    else if (!strncmp(key,"video0.",7) || !strncmp(key,"video1.",7)){
+        fname = key + 7;
+        f = field_find(video_fields, NF(video_fields), fname);
+    }
+    if (fname){
+        if (f) snprintf(out, cap, "%.*s%s", (int)(fname - key), key, f->name);
+        else   snprintf(out, cap, "%s", key);
+        return;
+    }
     const cfg_section *sec = section_find(key, &fname);
     if (sec){
-        const cfg_field *f = field_find(sec->fields, sec->nfields, fname);
+        f = field_find(sec->fields, sec->nfields, fname);
         if (f){ snprintf(out, cap, "%s%s", sec->prefix, f->name); return; }
     }
     snprintf(out, cap, "%s", key);
@@ -1633,6 +1650,30 @@ int config_key_is_str(const char *key)
 {
     const cfg_field *f = field_for_key(key);
     return f && f->type == T_STR;
+}
+
+/* 0 only when `key` is a plain numeric field and `val` is not a number in
+ * full. pint()/pflt() turn "true", "abc" or "3M" into 0 or a prefix. */
+int config_val_numeric_ok(const char *key, const char *val)
+{
+    const cfg_field *f = field_for_key(key);
+    if (!f || (f->type != T_INT && f->type != T_FLT && f->type != T_HEX)) return 1;
+    char *end = NULL;
+    const char *p = val;
+    while (*p==' ' || *p=='\t') p++;
+    if (!*p) return 0;
+    if (f->type == T_FLT) strtod(p, &end);
+    else if (f->type == T_HEX) strtoul(p, &end, 0);
+    else {
+        pnum(p, &end);
+        if (end && end != p && *end == '.' && end[1] >= '0' && end[1] <= '9'){
+            end++;                       /* "12.0": the fraction is cut, as before */
+            while (*end >= '0' && *end <= '9') end++;
+        }
+    }
+    if (end == p) return 0;
+    while (*end==' ' || *end=='\t') end++;
+    return *end == 0;
 }
 
 static void set_kv(ms_config *c, const char *key, const char *val)
@@ -2365,9 +2406,49 @@ int config_write_keys(const char *path, const char *const *keys,
 
     int last_nl = 1;                         /* does the copied body end in '\n'? */
     FILE *in = fopen(path, "r");
+    if (!in && errno != ENOENT){
+        /* EMFILE/EIO is not "no file yet": writing only the changed keys
+         * would replace the whole config */
+        LOGE(MOD,"cannot read %s (%s) - config rewrite aborted, "
+                 "setting live but NOT persisted", path, strerror(errno));
+        fclose(out); remove(tmp); goto unlock;
+    }
     if (in){
         char line[512];
-        while (fgets(line, sizeof line, in)){
+        memset(line, 0, sizeof line);
+        for (; fgets(line, sizeof line, in); memset(line, 0, sizeof line)){
+            /* frame lines the way config_load() does: a line with a NUL or
+             * longer than the buffer is not a setting, copy it through whole */
+            size_t ll = strlen(line);
+            const char *nlp = memchr(line, '\n', sizeof line - 1);
+            size_t got = nlp ? (size_t)(nlp - line) + 1 : 0;
+            if (!nlp){ got = sizeof line - 1; while (got > ll && !line[got-1]) got--; }
+            int raw = got > ll;
+            if (!nlp && got == sizeof line - 1){
+                int ch = fgetc(in);
+                if (ch != EOF){
+                    ungetc(ch, in);
+                    raw = 1;
+                    fwrite(line, 1, got, out);
+                    last_nl = 0;
+                    for (int more = 1; more; ){
+                        memset(line, 0, sizeof line);
+                        if (!fgets(line, sizeof line, in)) break;
+                        const char *np = memchr(line, '\n', sizeof line - 1);
+                        size_t m = np ? (size_t)(np - line) + 1 : sizeof line - 1;
+                        if (!np) while (m > 0 && !line[m-1]) m--;
+                        fwrite(line, 1, m, out);
+                        more = !np;
+                        last_nl = np != NULL;
+                    }
+                    continue;
+                }
+            }
+            if (raw){
+                fwrite(line, 1, got, out);
+                last_nl = got && line[got-1]=='\n';
+                continue;
+            }
             int handled = 0;
             char cpy[512];
             snprintf(cpy, sizeof cpy, "%s", line);
@@ -2503,6 +2584,14 @@ const cfg_field *cfg_fields_daynight(int *n)  { *n = NF(daynight_fields);  retur
 const cfg_field *cfg_fields_general(int *n)   { *n = NF(general_fields);   return general_fields; }
 const cfg_field *cfg_fields_video(int *n)     { *n = NF(video_fields);     return video_fields; }
 const cfg_field *cfg_fields_privacy(int *n)   { *n = NF(privacy_fields);   return privacy_fields; }
+
+int config_privacy_any(const ms_config *cfg)
+{
+    for (int s = 0; s < MS_MAX_VSTREAM; s++)
+        for (int n = 0; n < MS_MAX_PRIVACY; n++)
+            if (cfg->privacy[s][n].enabled) return 1;
+    return 0;
+}
 const cfg_field *cfg_fields_roi(int *n)       { *n = NF(roi_fields);       return roi_fields; }
 #ifdef USE_WEBTORRENT
 const cfg_field *cfg_fields_webtorrent(int *n) { *n = NF(webtorrent_fields); return webtorrent_fields; }
