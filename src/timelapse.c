@@ -298,7 +298,9 @@ static void *tl_thread(void *arg)
             int64_t wait_us = (int64_t)iv*1000000;
             if (ok) wr_fails=0;
             else { if (wr_fails<8) wr_fails++; wait_us <<= wr_fails; }
-            if (wait_us > 300*1000000LL && wait_us > (int64_t)iv*1000000) wait_us = 300*1000000LL;
+            int64_t cap_us = (int64_t)iv*1000000 > 300*1000000LL ? (int64_t)iv*1000000
+                                                                 : 300*1000000LL;
+            if (wait_us > cap_us) wait_us = cap_us;
             next_us = now + wait_us;
         } else {
             LOGW(MOD,"no frame from src=%d within %d ms - retrying in %ds",

@@ -4478,6 +4478,14 @@ static void *jpeg_thread(void *arg)
                 LOGW(MOD,"jpeg chn%d: privacy masks set - dedicated JPEG channel "
                          "withheld (use videoN.jpeg)", jc->chn);
                 jc->priv_held = 1;
+                /* the last snapshot file predates the masks */
+                if (snap_configured) {
+                    char path[128];
+                    config_str_lock();
+                    snprintf(path, sizeof path, "%s", g_hcfg->jpeg.snapshot_path);
+                    config_str_unlock();
+                    unlink(path);
+                }
             }
             pkt_unref(pk);
             continue;

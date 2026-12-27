@@ -44,7 +44,8 @@ semantic versioning.
 - Privacy masks: the dedicated `jpeg.*` channel (`jpeg.enabled = 1`, off by
   default) has no OSD and served unmasked `/snapshot.jpg`, MJPEG and
   `jpeg.snapshot_path` pictures. While a privacy region is enabled it now
-  hands out nothing; the piggyback encoders (masked) are used instead.
+  hands out nothing and deletes the last unmasked `jpeg.snapshot_path` file;
+  the piggyback encoders (masked) are used instead.
 - `daynight.mode = schedule` switched by the firmware build time before the
   first NTP sync. It now waits for `/run/sync_success` or a clock step.
 - Recording: directories emptied by `record.min_free_mb` pruning are removed
@@ -97,7 +98,7 @@ semantic versioning.
   leaves the video thread marked as receiving.
 - Timelapse: `keep_days` prunes the shots of the current run on a camera that
   never syncs its clock; after a failed shot write (full card) the wait
-  doubles per failure up to 5 min.
+  doubles per failure up to 5 min (or one interval, if that is longer).
 - Recording: a failed delete in the pruner (read-only card) is logged once a
   minute and retried after 5 s instead of a full walk twice a second; when
   `min_free_mb` is unreachable the log names other host directories under
