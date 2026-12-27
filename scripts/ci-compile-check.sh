@@ -17,8 +17,8 @@ FULL=${FULL:-"USE_OPENIMP=1 USE_TLS=1 USE_WEBRTC=1 USE_WEBTORRENT=1 USE_SRT=1
 USE_BACKCHANNEL=1 USE_BC_WS=1 USE_PLAY=1 USE_PLAY_OPUS=1 USE_STREAM_OPUS=1
 USE_FAAC=1 USE_OSD_HINTING=1 USE_TRACE=1 OPUS_INC=/usr/include"}
 
-# libfaac is not in every distribution's main archive: check without it then
-[ -e /usr/include/faac.h ] || FULL=$(echo "$FULL" | sed 's/USE_FAAC=1//')
+# timps needs the faac_encoder_* API (faac 3.x); distributions ship 1.x
+grep -qs faac_encoder_open /usr/include/faac.h || FULL=$(echo "$FULL" | sed 's/USE_FAAC=1//')
 
 rc=0
 for variant in default full; do
