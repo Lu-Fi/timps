@@ -492,8 +492,9 @@ timps uses 4). Per-region QP for H.264 via `IMP_Encoder_SetChnROI`. POST as
 The encode thread applies a change before its next frame; an idle stream gets
 its regions when it starts. The SDK rectangle holds two inclusive corners, not
 a width/height, and libimp clips nothing — timps converts and clamps. Only
-unrotated H.264 streams take regions (`caps.roi.streams`); on an H.265 or
-rotated stream a file value logs one WARN at start, while a POST is accepted
+unrotated H.264 streams take regions (`caps.roi.streams`), and H.265 streams
+on T31 with OpenIMP 2026-12-28 or later (shown once the stream has started); on
+another H.265 or a rotated stream a file value logs one WARN at start, while a POST is accepted
 and persisted without any effect or log line. Device-tested (by the OpenIMP
 maintainer, not timps) on T10, T20 and T21 with OpenIMP (T10: QP51 region
 -25 % bitrate; T21: on by default, `OPENIMP_T21_ROI=0` in the environment turns

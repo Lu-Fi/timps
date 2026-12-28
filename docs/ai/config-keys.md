@@ -1034,8 +1034,11 @@ Pitfalls:
   one macroblock short). A region fully outside the picture is turned off with a
   WARN and shows in `caps.roi.rejected[S]` (bitmask of regions). The aligned
   corners are logged at INFO.
-* **H.264, unrotated streams only.** An H.265 stream (`caps.roi.streams[S]` =
-  `h265`) and a 90/270 stream (`rotated`: the encoder input is the rotated frame
+* **H.264, unrotated streams only** (H.265 also on T31 with OpenIMP 2026-12-28
+  or later, Lu-Fi/openimp#2601: timps probes the libimp with an empty
+  `SetChnRoiAttr` when the channel first starts, so until a client has opened
+  the stream `caps.roi.streams[S]` stays `h265`). An H.265 stream
+  (`caps.roi.streams[S]` = `h265`) and a 90/270 stream (`rotated`: the encoder input is the rotated frame
   and how the SDK addresses it is unverified) ignore their regions: a file
   value logs one WARN at start, a POST is answered as accepted and persisted
   but applies nothing and logs nothing - only `caps.roi.streams[S]` shows it
