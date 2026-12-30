@@ -1,0 +1,10 @@
+{
+ "name": "eufybox",
+ "camera": "Eufy S350 (T40) in the light box, timps d6c0cb8, 2026-12-29/30 (Lu-Fi/openimp#2622 runs): the IR keeps the lit level at 25 with the lamps on or off, only the look and the colour tell them apart",
+ "map": {"kind": "generic"},
+ "color": {"base": [4428, 4657], "shift": [0.0, 0.0], "noise_pct": 0.3},
+ "scenes": {
+  "box_dark": {"day": 40960, "lit": 25, "dark": 32768, "railed": true, "src": "2026-12-29 22:41:18 look: lit 25 dark 32768; checks 40960"},
+  "box_lamp": {"day": 499, "lit": 25, "dark": 301, "tint": [5.5, 0.0], "src": "2026-12-30 03:35:49..03:36:08 look lit 25 dark 301, check 499, colour moved 5.4-5.7 %"}
+ }
+}
