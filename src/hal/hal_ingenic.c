@@ -1151,6 +1151,21 @@ extern const int OpenIMP_Cap_EncRoi __attribute__((weak));
 #else
 #define ROI_CAP_BITS 0
 #endif
+#if defined(ROI_FAMILY_B) && defined(PLATFORM_T31)
+/* H.265 streams whose libimp took an empty SetChnRoiAttr: OpenIMP before
+ * 60d3af26f (#2601) refuses every call on H.265, also an empty one */
+static unsigned g_roi_h265_ok;
+#endif
+static int roi_h265_blocked(int si)
+{
+    if (g_cfg_boot.video[si].codec != MS_VC_H265) return 0;
+#if defined(ROI_FAMILY_B) && defined(PLATFORM_T31)
+    return !(__atomic_load_n(&g_roi_h265_ok, __ATOMIC_RELAXED) & (1u << si));
+#else
+    return 1;
+#endif
+}
+
 static int roi_fixqp_blind(const ms_vstream_cfg *v)
 {
     return (ROI_CAP_BITS & 2) && v->rc_mode == MS_RC_FIXQP;
@@ -1199,7 +1214,17 @@ static void roi_apply(vchan *vc, int live)
 {
     int si = roi_si_of(vc->chn);
     if (!ROI_SETTER || si < 0 || hal_roi_tier() == CAP_TIER_UNSUPPORTED) return;
-    int st = roi_stream_state(1, g_cfg_boot.video[si].codec == MS_VC_H265, g_eff_rot[si]);
+#if defined(ROI_FAMILY_B) && defined(PLATFORM_T31)
+    if (!live && g_cfg_boot.video[si].codec == MS_VC_H265) {
+        ms_roiattr_api none;
+        memset(&none, 0, sizeof none);
+        if (ms_enc_set_roiattr(vc->chn, &none) == 0)
+            __atomic_or_fetch(&g_roi_h265_ok, 1u << si, __ATOMIC_RELAXED);
+        else
+            __atomic_and_fetch(&g_roi_h265_ok, ~(1u << si), __ATOMIC_RELAXED);
+    }
+#endif
+    int st = roi_stream_state(1, roi_h265_blocked(si), g_eff_rot[si]);
     ms_roi_region r[MS_MAX_ROI];
     ms_roi_qpctx qc;
     ms_vstream_cfg rv = g_cfg_boot.video[si];
@@ -1284,8 +1309,11 @@ static void roi_apply(vchan *vc, int live)
             LOGW(MOD,"roi%d: the encoder ignores ROI under FixQP on this SoC - use cbr or vbr, "
                  "regions ignored", si);
         else if (st != ROI_ST_OK)
-            LOGW(MOD,"roi%d: stream is %s - encoder ROI needs an unrotated H.264 stream, "
-                 "regions ignored", si, roi_state_name(st));
+            LOGW(MOD,"roi%d: stream is %s - encoder ROI needs an unrotated H.264 stream"
+#if defined(ROI_FAMILY_B) && defined(PLATFORM_T31)
+                 " (H.265: OpenIMP 2026-12-28 or later)"
+#endif
+                 ", regions ignored", si, roi_state_name(st));
         else
             LOGI(MOD,"roi%d: %d region(s) on encoder chn%d%s", si, on, vc->chn,
                  hal_roi_tier() == CAP_TIER_EXPERIMENTAL ?
@@ -1344,8 +1372,8 @@ const char *hal_roi_state(int si)
     if (si < 0 || si >= MS_MAX_VSTREAM || !g_cfg_boot.video[si].enabled)
         return roi_state_name(ROI_ST_OFF);
     if (hal_roi_tier() == CAP_TIER_UNSUPPORTED) return roi_state_name(ROI_ST_UNSUPPORTED);
-    int st = roi_stream_state(1, g_cfg_boot.video[si].codec == MS_VC_H265, g_eff_rot[si]);
 #if ROI_TIER != CAP_TIER_UNSUPPORTED
+    int st = roi_stream_state(1, roi_h265_blocked(si), g_eff_rot[si]);
     if (st == ROI_ST_OK) {
         ms_vstream_cfg rv = g_cfg_boot.video[si];
         config_str_lock();
@@ -1353,8 +1381,10 @@ const char *hal_roi_state(int si)
         config_str_unlock();
         if (roi_fixqp_blind(&rv)) st = ROI_ST_FIXQP;
     }
-#endif
     return roi_state_name(st);
+#else
+    return roi_state_name(ROI_ST_UNSUPPORTED);
+#endif
 }
 
 unsigned hal_roi_rejected(int si)

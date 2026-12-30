@@ -6,6 +6,14 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Encoder ROI on H.265 streams on T31 with OpenIMP 2026-12-28 or later
+  (Lu-Fi/openimp#2601). timps probes the libimp when the channel starts; an
+  older libimp keeps `caps.roi.streams[S]` = `h265`. Measured on a T31X,
+  640x360 H.265 CBR, window 640x64: detail in the window +4 % at -10, -18 % at
+  +12, -64 % at +25, the rest unchanged; d6c0cb8 showed no change at +25.
+
 ### Fixed
 
 - Recording: a write error (full card) no longer leaves an empty `.mp4` per
