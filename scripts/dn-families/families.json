@@ -4891,6 +4891,138 @@
     "max_switches": 10,
     "max_on_s": 400
    }
+  },
+  {
+   "name": "lamp_during_boot_check",
+   "title": "the lamps come on 3-5 s before the boot check is read and stay on (Eufy box 2026-12-30 08:32:17 / 09:02:24: the smoothed reading was still on its way down, 2108 and 18931 -> night)",
+   "duration_s": 1800,
+   "initial_mode": "day",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      13,
+      "box_dark"
+     ],
+     [
+      14,
+      "box_lamp"
+     ],
+     [
+      1800,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 60,
+    "max_switches": 2,
+    "max_on_s": 60
+   }
+  },
+  {
+   "name": "lamp_during_boot_check_ramp",
+   "title": "the same with the lamp and the AE taking 4 s to get there",
+   "duration_s": 1800,
+   "initial_mode": "day",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      11,
+      "box_dark"
+     ],
+     [
+      12,
+      "box_lamp_r1"
+     ],
+     [
+      14,
+      "box_lamp_r2"
+     ],
+     [
+      16,
+      "box_lamp"
+     ],
+     [
+      1800,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 60,
+    "max_switches": 2,
+    "max_on_s": 60
+   }
+  },
+  {
+   "name": "lamp_during_first_look",
+   "title": "the lamps come on while the first look after a boot night check is reading and stay on (Eufy box 2026-12-30 09:03:04: dark 11451 learned the bar, the lamp became the lit scene, the next timer look is 6 h away)",
+   "duration_s": 1800,
+   "initial_mode": "day",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      52,
+      "box_dark"
+     ],
+     [
+      53,
+      "box_lamp"
+     ],
+     [
+      1800,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 60,
+    "max_switches": 4,
+    "max_on_s": 60
+   }
+  },
+  {
+   "name": "lamp_during_look",
+   "title": "the lamps come on while a later timer look is reading and stay on: the colour reference after the look would be the lamp",
+   "duration_s": 23400,
+   "initial_mode": "day",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      21659,
+      "box_dark"
+     ],
+     [
+      21660,
+      "box_lamp"
+     ],
+     [
+      23400,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 60,
+    "max_switches": 4,
+    "max_on_s": 60
+   }
   }
  ]
 }
