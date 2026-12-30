@@ -643,7 +643,8 @@ int dn_read_test(const ms_daynight_cfg *dn, float *gain, float *ratio,
  * killed, or could not be reaped. A child stuck in uninterruptible sleep
  * survives SIGKILL, so the reap after it is bounded too: we give up and leave
  * a zombie rather than trade this hang for a shorter one. */
-static int dn_reap(pid_t pid, const char *cmd, const char *arg, int timeout_ms)
+static int dn_reap(pid_t pid, const char *cmd, const char *arg, int timeout_ms,
+                   int group)
 {
     int64_t deadline = ms_now_us() / 1000 + timeout_ms;
     int killed = 0, shortened = 0;
@@ -672,7 +673,10 @@ static int dn_reap(pid_t pid, const char *cmd, const char *arg, int timeout_ms)
             LOGW(MOD, "'%s %s' (pid %d) did not finish in time - killing it. "
                       "A board hook must not block the detection thread",
                  cmd, arg, (int)pid);
-            kill(pid, SIGKILL);
+            /* group: the script's helpers too. A left-over subshell keeps the
+             * script's name and its "already running" check then refuses every
+             * later switch until the next restart. */
+            if (!group || kill(-pid, SIGKILL) != 0) kill(pid, SIGKILL);
             killed = 1;
             deadline = now + DN_CMD_KILL_MS;
         }
@@ -715,6 +719,7 @@ static pid_t __attribute__((noinline)) dn_vfork_exec(const char *cmd, const char
 {
     pid_t pid = vfork();
     if (pid == 0){
+        setpgid(0, 0);           /* own group, so dn_reap() reaches the helpers */
         if (outfd >= 0) dup2(outfd, 1);
         int nul = open("/dev/null", O_WRONLY);
         if (nul >= 0){ if (outfd < 0) dup2(nul,1); dup2(nul,2); if (nul>2) close(nul); }
@@ -765,7 +770,7 @@ static int dn_switch(int mode, const char *why, const char *cmd,
      * fails to exec, it cannot inject. */
     pid_t pid = dn_spawn(cmd, arg, -1);
     if (pid < 0){ LOGW(MOD,"daynight: vfork failed: %s", strerror(errno)); return -1; }
-    int rc = dn_reap(pid, cmd, arg, DN_CMD_TIMEOUT_MS);
+    int rc = dn_reap(pid, cmd, arg, DN_CMD_TIMEOUT_MS, 1);
     if (rc != 0)
         LOGW(MOD, "'%s %s' failed (rc=%d) - is the script installed?", cmd, arg, rc);
     else
@@ -843,7 +848,7 @@ static int dn_irhook(const char *cmd, const char *verb, char *out, size_t outsz)
     if (pfd[1] >= 0) close(pfd[1]);
     int rc = -1;
     if (pid < 0) LOGW(MOD, "irprobe: vfork failed: %s", strerror(errno));
-    else rc = dn_reap(pid, cmd, verb, DN_IRPROBE_TIMEOUT_MS);
+    else rc = dn_reap(pid, cmd, verb, DN_IRPROBE_TIMEOUT_MS, 0);
     if (out && outsz > 1 && pfd[0] >= 0) {
         /* non-blocking: a background child of the hook may hold the pipe */
         fcntl(pfd[0], F_SETFL, O_NONBLOCK);

@@ -16,6 +16,10 @@ semantic versioning.
 
 ### Fixed
 
+- Day/night: a `daynight.switch_cmd` hook that runs into the 10 s timeout is
+  ended with its whole process group. Before, only its shell was killed; a
+  left-over helper kept the script's name and the thingino `daynight` script
+  refused every later switch until a reboot (Lu-Fi/openimp#2622).
 - Recording: a write error (full card) no longer leaves an empty `.mp4` per
   GOP. A segment without video is deleted and the next open waits 5 s (#9).
 - RTSP: a request sent right after `PLAY` in the same packet is answered
