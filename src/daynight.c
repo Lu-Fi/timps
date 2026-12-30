@@ -1761,7 +1761,8 @@ static void *dn_thread(void *arg)
             /* it saw the light arrive: that is no night scene to learn */
             if (learn && fell) { learn = 0; B = -1.0f; }
             /* far darker than the look that learned the bar: that look saw
-             * a lamp lit after the check (Eufy box 2026-12-30), learn again */
+             * a lamp lit after the check, or one that went off during a
+             * railed check (Eufy box 2026-12-30), learn again */
             if (!learn && B > 0.0f && B == Bv && N > Bn * SD_FAR) {
                 LOGD(MOD, "look (%s): dark %.0f, the bar came from %.0f - learnt again",
                      why, (double)N, (double)Bn);
@@ -1844,13 +1845,14 @@ static void *dn_thread(void *arg)
              * sd_exhausted), then just ask for a darker look */
             if (gone) {
                 B = -1.0f; Nd = -1.0f;
-                LOGD(MOD, "check (%s): dark %.0f gave day before - the light changed, bar kept",
+                LOGD(MOD, "check (%s): dark %.0f gave day before - the light changed, no bar learnt",
                      why, (double)N);
             } else if (N > 0.0f && now - N_at < SD_PAIR_MS) {
                 B = N * dn->day_gain / s;
                 if (B < N * SD_B_REL &&
-                    (sd_exhausted(&sm) || s > SD_FAR * dn->night_gain))
-                    B = N * SD_B_REL;
+                    (sd_exhausted(&sm) || s > SD_FAR * dn->night_gain)) {
+                    B = Bv = N * SD_B_REL; Bn = N;
+                }
                 if (B < N * SD_B_MIN) B = N * SD_B_MIN;
                 /* a railed check says nothing about k */
                 if (s <= SD_FAR * dn->night_gain && !sd_exhausted(&sm)) {

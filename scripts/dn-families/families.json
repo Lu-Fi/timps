@@ -5023,6 +5023,52 @@
     "max_switches": 4,
     "max_on_s": 60
    }
+  },
+  {
+   "name": "lamp_off_during_first_check",
+   "title": "the lamps go off during the first check a look asked for (no day check before): the railed check sets the bar from the lamp-lit look. A later dark timer look must learn it again, or the next lamp stays night at that bar (the 39 s lamp itself is lost to the check)",
+   "duration_s": 24500,
+   "initial_mode": "night",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      300,
+      "box_dark"
+     ],
+     [
+      301,
+      "box_lamp"
+     ],
+     [
+      339,
+      "box_lamp"
+     ],
+     [
+      340,
+      "box_dark"
+     ],
+     [
+      23000,
+      "box_dark"
+     ],
+     [
+      23001,
+      "box_lamp"
+     ],
+     [
+      24500,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 180,
+    "max_switches": 6
+   }
   }
  ]
 }
