@@ -1236,8 +1236,10 @@ enum { S_BOOT = -1, S_DAY = 0, S_NIGHT = 1, S_LOOK = 2, S_CHECK = 3 };
 #define SD_DAY_HOLD_MS 10000   /* a check's day reading must hold this long */
 #define SD_NEAR_MISS  1.50f     /* ... and a night reading this close to day_gain waits as long (AE still settling) */
 #define SD_KF_GONE    2.0f      /* the lit level this far above the failed look: that light left */
+#define SD_SAME       0.15f     /* a dark reading this close to one that gave day is that light */
 #define SD_STEP       0.85f     /* a 10 s drop below this share is a lamp, not a creep */
 #define SD_RAMP_N     7         /* lit levels kept, 10 s apart */
+#define SD_FALL       0.50f     /* a reading this far under its smoothing: a light is coming on */
 
 /* the AE cannot brighten the image any further */
 static int sd_exhausted(const dn_sample *m)
@@ -1384,7 +1386,10 @@ static void *dn_thread(void *arg)
     int64_t Kf_at = 0, r_at = 0;
     float   R[SD_RAMP_N] = { 0 }, Lq = -1.0f;   /* Lq: the lit level before the last check, until a look judges the scene */
     float   Nq = -1.0f;             /* the last look's dark reading: with A, what the lit level predicts */
-    int     creep = 0;
+    float   Nd = -1.0f;             /* dark reading of the last look whose check gave day */
+    float   Bn = -1.0f, Bv = -1.0f; /* dark reading that learned B, and that B */
+    int64_t Nd_at = 0;
+    int     creep = 0, fell = 0;
     int64_t boot_at = ms_now_us() / 1000, due = 0, hold = 0, look_at = 0;
     int64_t day_at = 0, mode_at = 0, N_at = 0, verify_at = 0, quiet = 0, idle_at = 0;
     int64_t reassert_at = 0, cycle_at = 0, rise = 0, a_by = 0, ds_at = 0;
@@ -1463,7 +1468,7 @@ static void *dn_thread(void *arg)
             goto wait;
         }
         if (!enabled_was) {
-            enabled_was = 1; st = S_BOOT; cur = DN_UNKNOWN; s = A = B = N = Nq = -1.0f;
+            enabled_was = 1; st = S_BOOT; cur = DN_UNKNOWN; s = A = B = N = Nq = Nd = -1.0f;
             boot_at = now; hold = verify_at = lock_until = 0; lock_ms = SD_LOCK_MS;
             reassert_at = cycle_at = a_by = 0; reassert_left = 0;
             desync = cycled = ir_fails = dark_n = stable = 0; g_ir_unusable = 0;
@@ -1686,7 +1691,7 @@ static void *dn_thread(void *arg)
                 dn_idle_hook(dn->irprobe_cmd, &idle_fails) == 0) {
                 __atomic_store_n(&g_watch_kick, 0, __ATOMIC_RELAXED);
                 sd_arm(1);
-                idle = 1; why = "idle"; L = s; idle_at = now; hold = rise = 0; Prg = -1.0f;
+                idle = 1; why = "idle"; L = s; idle_at = now; hold = rise = 0; Prg = -1.0f; fell = 0;
                 st = S_LOOK; due = now + DN_PROBE_SETTLE_S * 1000; s = -1.0f; stable = 0;
                 break;
             }
@@ -1740,6 +1745,11 @@ static void *dn_thread(void *arg)
                 }
             }
             if (now < due || s <= 0.0f) break;
+            /* a light coming on while this reads: read it again, once */
+            if (!idle && !fell && sm.d < s * SD_FALL) {
+                fell = 1; s = sm.d; stable = 0; due = now + DN_PROBE_SETTLE_S * 1000;
+                break;
+            }
             N = s; N_at = now;
             int ok = !dn_clipped(sm.headroom);
             if (ok) Nq = N;
@@ -1748,7 +1758,17 @@ static void *dn_thread(void *arg)
              * dark reading learns too, or the next look (the lamp) would
              * only learn (Lu-Fi/openimp#609) */
             int learn = N > 0.0f && B == 0.0f;
-            if (learn) B = N * SD_B_REL;
+            /* it saw the light arrive: that is no night scene to learn */
+            if (learn && fell) { learn = 0; B = -1.0f; }
+            /* far darker than the look that learned the bar: that look saw
+             * a lamp lit after the check, or one that went off during a
+             * railed check (Eufy box 2026-12-30), learn again */
+            if (!learn && B > 0.0f && B == Bv && N > Bn * SD_FAR) {
+                LOGD(MOD, "look (%s): dark %.0f, the bar came from %.0f - learnt again",
+                     why, (double)N, (double)Bn);
+                learn = 1; Prg = -1.0f;     /* the colour before was that lamp */
+            }
+            if (learn) { B = Bv = N * SD_B_REL; Bn = N; }
             float bar = sd_look_bar(dn, why, B, K, F, Fn, Kf, now - Kf_at, Nf, creep);
             ubar = bar;
             int ask = ok && N < bar;
@@ -1780,12 +1800,23 @@ static void *dn_thread(void *arg)
         case S_CHECK:
             if (now < due || s <= 0.0f) break;
             if (sm.isp >= 0 && sm.isp != DN_DAY && now < due + DN_VERIFY_MS) break;
+            /* a light coming on during the check (Eufy box 2026-12-30: 2108
+             * smoothed, 5 s into the lamp): read it again, once */
+            if (!fell && s >= dn->day_gain && sm.d < s * SD_FALL) {
+                fell = 1; s = sm.d; stable = 0; due = now + DN_PROBE_SETTLE_S * 1000;
+                break;
+            }
             /* the AE can still report the night side after the switch (T40:
              * 554 at 8 s, 22117 at 22 s): night is final at once, day only
              * once it held */
             if (s < SD_NEAR_MISS * dn->day_gain && now < due + SD_DAY_HOLD_MS) break;
+            /* night at the dark reading that gave day: the light went off
+             * during the check, it fooled nothing. Once per day check. */
+            int gone = s >= dn->day_gain && Nd > 0.0f && N > 0.0f &&
+                       now - N_at < SD_PAIR_MS && now - Nd_at < SD_KF_MS &&
+                       fabsf(N / Nd - 1.0f) < SD_SAME;
             /* an exhausted check only understates k: kept */
-            if (Nk > 0.0f && now - N_at < SD_PAIR_MS && !dn_clipped(sm.headroom) &&
+            if (!gone && Nk > 0.0f && now - N_at < SD_PAIR_MS && !dn_clipped(sm.headroom) &&
                 s <= SD_FAR * dn->night_gain) {
                 K = sd_k_add(Kh, &Kn, s / Nk);
                 int j = 0;
@@ -1802,6 +1833,7 @@ static void *dn_thread(void *arg)
             }
             Nk = -1.0f;
             if (s < dn->day_gain) {
+                if (N > 0.0f && now - N_at < SD_PAIR_MS) { Nd = N; Nd_at = now; }
                 st = S_DAY; B = -1.0f; Kf = Nq = -1.0f; hold = 0; mode_at = now;
                 lock_until = 0; lock_ms = SD_LOCK_MS;
                 LOGI(MOD, "check (%s): day, exposure %.0f < %.0f", why,
@@ -1811,11 +1843,16 @@ static void *dn_thread(void *arg)
             /* where the look predicts day for this scene; a check at or far
              * past the AE limit says nothing about that (Eufy: 40960 without
              * sd_exhausted), then just ask for a darker look */
-            if (N > 0.0f && now - N_at < SD_PAIR_MS) {
+            if (gone) {
+                B = -1.0f; Nd = -1.0f;
+                LOGD(MOD, "check (%s): dark %.0f gave day before - the light changed, no bar learnt",
+                     why, (double)N);
+            } else if (N > 0.0f && now - N_at < SD_PAIR_MS) {
                 B = N * dn->day_gain / s;
                 if (B < N * SD_B_REL &&
-                    (sd_exhausted(&sm) || s > SD_FAR * dn->night_gain))
-                    B = N * SD_B_REL;
+                    (sd_exhausted(&sm) || s > SD_FAR * dn->night_gain)) {
+                    B = Bv = N * SD_B_REL; Bn = N;
+                }
                 if (B < N * SD_B_MIN) B = N * SD_B_MIN;
                 /* a railed check says nothing about k */
                 if (s <= SD_FAR * dn->night_gain && !sd_exhausted(&sm)) {
@@ -1836,7 +1873,7 @@ static void *dn_thread(void *arg)
         /* an unsettled level (a lamp coming on, another camera's look) is
          * no reference: the look judges the change, the next settled level
          * after it becomes A. A jump has held 20 s. */
-        L = stable >= DN_STABLE_N || why[0] == 'j' ? s : -1.0f; rise = 0;
+        L = stable >= DN_STABLE_N || why[0] == 'j' ? s : -1.0f; rise = 0; fell = 0;
         Prg = why[0] == 'c' ? Crg : -1.0f; Pbg = Cbg;
         if (dn_irprobe(dn->irprobe_cmd, 0) == 0) {
             ir_fails = 0;
@@ -1854,7 +1891,7 @@ static void *dn_thread(void *arg)
         Prg = -1.0f; Lq = why[0] == 'b' ? (rm ? s : -1.0f) : L;
         if (why[0] != 'b' || cur != DN_DAY)
             dn_switch(DN_DAY, why, dn->switch_cmd, s, A, B);
-        cur = DN_DAY; st = S_CHECK; mode_at = now; cycled = 0;
+        cur = DN_DAY; st = S_CHECK; mode_at = now; cycled = 0; fell = 0;
         due = now + DN_PROBE_SETTLE_S * 1000; s = -1.0f; stable = 0;
         verify_at = now + DN_VERIFY_MS;
         /* not at boot: running_mode is still the persisted guess */

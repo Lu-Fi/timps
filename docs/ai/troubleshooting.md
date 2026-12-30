@@ -1158,6 +1158,8 @@ brings it back.
 | `colour moved N %` / `colour back to the scene before the look` | D | **Since v1.11.0.** The `color_pct` trigger fired / the colour returned after a colour look that found night (new reference, no look). |
 | `colour statistics: N us per read` | I | **Since v1.11.0.** Logged once (third read): the AWB statistics work on this camera. |
 | `check (<why>): day, exposure E < G` / `check (<why>): night, exposure E` | I | The day pipeline's verdict. `why` adds `boot`, `guarantee`. |
+| `check (<why>): dark D gave day before - the light changed, no bar learnt` | D | **Unreleased.** The check found night at a dark reading that gave day within the hour: the light went off during the check. No bar is learnt from it (once per day check); before, the next look under the same lamp stayed night (Lu-Fi/openimp#2622). |
+| `look (<why>): dark D, the bar came from N - learnt again` | D | **Unreleased.** D is over 4 × the dark reading that set the bar, either after a check without a look (that look saw a lamp lit in between) or with a railed check (the lamp went off during the check). The bar is learnt from D. |
 | `switching to day\|night (<why>): <cmd> …` | I | The board drive; the tail is machine-readable. |
 | `daynight.day_gain A is above night_gain B - swapped` | W | `day_gain` must be the lower number. |
 | `ISP did not follow the switch to <mode> - one cycle` | W | The ISP latched; one real edge through the other mode. A restart cures a permanent latch. |

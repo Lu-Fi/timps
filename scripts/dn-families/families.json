@@ -4782,6 +4782,293 @@
     "max_switches": 2,
     "max_ir_probes": 3
    }
+  },
+  {
+   "name": "lamp_before_first_look",
+   "title": "the lamps come on between the boot check (night) and the first look, which learns them as the night scene (Eufy box 2026-12-30 00:04:35, bar 255 -> night). One look cannot tell that lamp from a dark room whose dark reading is as low (eufy cellar): that period stays night, the next lamp is a new colour and asks",
+   "duration_s": 1800,
+   "initial_mode": "night",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      30,
+      "box_dark"
+     ],
+     [
+      31,
+      "box_lamp"
+     ],
+     [
+      600,
+      "box_lamp"
+     ],
+     [
+      601,
+      "box_dark"
+     ],
+     [
+      900,
+      "box_dark"
+     ],
+     [
+      901,
+      "box_lamp"
+     ],
+     [
+      1800,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 620,
+    "max_switches": 6
+   }
+  },
+  {
+   "name": "lamp_off_during_check",
+   "title": "the lamps gave day once, then go off during the check a later colour look asked for and come back: the next look must not judge them by a bar learned from the dark check (Eufy box 2026-12-30 03:36..03:47, bar 255 -> night); light-on counts from the 39 s lamp the check missed",
+   "duration_s": 2400,
+   "initial_mode": "night",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      300,
+      "box_dark"
+     ],
+     [
+      301,
+      "box_lamp"
+     ],
+     [
+      600,
+      "box_lamp"
+     ],
+     [
+      601,
+      "box_dark"
+     ],
+     [
+      1200,
+      "box_dark"
+     ],
+     [
+      1201,
+      "box_lamp"
+     ],
+     [
+      1239,
+      "box_lamp"
+     ],
+     [
+      1240,
+      "box_dark"
+     ],
+     [
+      1500,
+      "box_dark"
+     ],
+     [
+      1501,
+      "box_lamp"
+     ],
+     [
+      2400,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 180,
+    "max_switches": 10,
+    "max_on_s": 400
+   }
+  },
+  {
+   "name": "lamp_during_boot_check",
+   "title": "the lamps come on 3-5 s before the boot check is read and stay on (Eufy box 2026-12-30 08:32:17 / 09:02:24: the smoothed reading was still on its way down, 2108 and 18931 -> night)",
+   "duration_s": 1800,
+   "initial_mode": "day",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      13,
+      "box_dark"
+     ],
+     [
+      14,
+      "box_lamp"
+     ],
+     [
+      1800,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 60,
+    "max_switches": 2,
+    "max_on_s": 60
+   }
+  },
+  {
+   "name": "lamp_during_boot_check_ramp",
+   "title": "the same with the lamp and the AE taking 4 s to get there",
+   "duration_s": 1800,
+   "initial_mode": "day",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      11,
+      "box_dark"
+     ],
+     [
+      12,
+      "box_lamp_r1"
+     ],
+     [
+      14,
+      "box_lamp_r2"
+     ],
+     [
+      16,
+      "box_lamp"
+     ],
+     [
+      1800,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 60,
+    "max_switches": 2,
+    "max_on_s": 60
+   }
+  },
+  {
+   "name": "lamp_during_first_look",
+   "title": "the lamps come on while the first look after a boot night check is reading and stay on (Eufy box 2026-12-30 09:03:04: dark 11451 learned the bar, the lamp became the lit scene, the next timer look is 6 h away)",
+   "duration_s": 1800,
+   "initial_mode": "day",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      52,
+      "box_dark"
+     ],
+     [
+      53,
+      "box_lamp"
+     ],
+     [
+      1800,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 60,
+    "max_switches": 4,
+    "max_on_s": 60
+   }
+  },
+  {
+   "name": "lamp_during_look",
+   "title": "the lamps come on while a later timer look is reading and stay on: the colour reference after the look would be the lamp",
+   "duration_s": 23400,
+   "initial_mode": "day",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      21659,
+      "box_dark"
+     ],
+     [
+      21660,
+      "box_lamp"
+     ],
+     [
+      23400,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 60,
+    "max_switches": 4,
+    "max_on_s": 60
+   }
+  },
+  {
+   "name": "lamp_off_during_first_check",
+   "title": "the lamps go off during the first check a look asked for (no day check before): the railed check sets the bar from the lamp-lit look. A later dark timer look must learn it again, or the next lamp stays night at that bar (the 39 s lamp itself is lost to the check)",
+   "duration_s": 24500,
+   "initial_mode": "night",
+   "timelines": {
+    "eufybox": [
+     [
+      0,
+      "box_dark"
+     ],
+     [
+      300,
+      "box_dark"
+     ],
+     [
+      301,
+      "box_lamp"
+     ],
+     [
+      339,
+      "box_lamp"
+     ],
+     [
+      340,
+      "box_dark"
+     ],
+     [
+      23000,
+      "box_dark"
+     ],
+     [
+      23001,
+      "box_lamp"
+     ],
+     [
+      24500,
+      "box_lamp"
+     ]
+    ]
+   },
+   "bounds": {
+    "max_wrong_mode_s": 180,
+    "max_switches": 6
+   }
   }
  ]
 }

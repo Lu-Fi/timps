@@ -20,6 +20,22 @@ semantic versioning.
   ended with its whole process group. Before, only its shell was killed; a
   left-over helper kept the script's name and the thingino `daynight` script
   refused every later switch until a reboot (Lu-Fi/openimp#2622).
+- Day/night: night no longer sticks with the lamps on when the light changed
+  around a check (light box, Eufy T40: 18 of 20 lamp cycles). A check that
+  finds night at the dark reading that gave day within the hour learns no bar
+  (the lamp went off during it), and a look over 4 x darker than the look that
+  learnt the bar after a boot or guarantee check learns it again (a lamp lit
+  before that look). Two replay families cover both (Lu-Fi/openimp#2622).
+- Day/night: a light that comes on while a check or a look is being read is
+  read again once (8 s more) instead of judged by the smoothed value still on
+  its way down; a first look after a boot check that saw the light arrive
+  judges it instead of learning it as the night scene. Before, a lamp lit in
+  those seconds could keep night until the next timer look (replay only, not
+  yet run on a camera).
+- Day/night: a bar set by a railed check (the lamp went off during the check)
+  is learnt again by a later look that reads over 4 x darker, like the bar of
+  a learning look. The debug line of a check that drops the bar now says
+  "no bar learnt" instead of "bar kept".
 - Recording: a write error (full card) no longer leaves an empty `.mp4` per
   GOP. A segment without video is deleted and the next open waits 5 s (#9).
 - RTSP: a request sent right after `PLAY` in the same packet is answered
