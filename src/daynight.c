@@ -1234,6 +1234,8 @@ enum { S_BOOT = -1, S_DAY = 0, S_NIGHT = 1, S_LOOK = 2, S_CHECK = 3 };
 #define SD_NEAR_REL   0.95f     /* a creep looks once the predicted dark reading is this far under the bar */
 #define SD_KF_MIN     0.70f     /* ... unless a light brings the dark reading below this share */
 #define SD_DAY_HOLD_MS 10000   /* a check's day reading must hold this long */
+#define SD_EARLY_MS   90000     /* bright this long after the switch to night: ask */
+#define SD_EARLY_AGAIN_MS 300000 /* ... after a check that found night, no illuminator */
 #define SD_NEAR_MISS  1.50f     /* ... and a night reading this close to day_gain waits as long (AE still settling) */
 #define SD_KF_GONE    2.0f      /* the lit level this far above the failed look: that light left */
 #define SD_SAME       0.15f     /* a dark reading this close to one that gave day is that light */
@@ -1295,6 +1297,8 @@ static float sd_look_bar(const ms_daynight_cfg *dn, const char *why, float B,
 {
     float bar = B > 0.0f ? B : why[0] != 'j' && !creep ? dn->day_gain :
                 sd_jump_bar(dn->day_gain, K, F, Fn);
+    /* not again for a scene that failed after an earlier night switch */
+    if (why[0] == 'e') bar = fminf(bar, sd_jump_bar(dn->day_gain, K, F, Fn));
     /* dawn and fire creep in, a jump at a time: ask once the failed
      * light's k predicts day; a sudden light also when it pulls the
      * dark reading well below the failed one */
@@ -1389,6 +1393,8 @@ static void *dn_thread(void *arg)
     float   Nd = -1.0f;             /* dark reading of the last look whose check gave day */
     float   Bn = -1.0f, Bv = -1.0f; /* dark reading that learned B, and that B */
     int64_t Nd_at = 0;
+    float   Le = -1.0f;             /* lit level of the last early check that found night */
+    int64_t early_at = 0;
     int     creep = 0, fell = 0;
     int64_t boot_at = ms_now_us() / 1000, due = 0, hold = 0, look_at = 0;
     int64_t day_at = 0, mode_at = 0, N_at = 0, verify_at = 0, quiet = 0, idle_at = 0;
@@ -1468,7 +1474,8 @@ static void *dn_thread(void *arg)
             goto wait;
         }
         if (!enabled_was) {
-            enabled_was = 1; st = S_BOOT; cur = DN_UNKNOWN; s = A = B = N = Nq = Nd = -1.0f;
+            enabled_was = 1; st = S_BOOT; cur = DN_UNKNOWN; s = A = B = N = Nq = Nd = Le = -1.0f;
+            early_at = 0;
             boot_at = now; hold = verify_at = lock_until = 0; lock_ms = SD_LOCK_MS;
             reassert_at = cycle_at = a_by = 0; reassert_left = 0;
             desync = cycled = ir_fails = dark_n = stable = 0; g_ir_unusable = 0;
@@ -1695,18 +1702,28 @@ static void *dn_thread(void *arg)
                 st = S_LOOK; due = now + DN_PROBE_SETTLE_S * 1000; s = -1.0f; stable = 0;
                 break;
             }
+            /* a light back before A was learned is A: no jump follows. A lit
+             * level under day_gain may be that light, or the own or a
+             * neighbour's infrared: ask once per night, without an
+             * illuminator (a click) once per level (Lu-Fi/openimp#2646) */
+            if (Le > 0.0f && s > Le * SD_KF_GONE) Le = -1.0f;
+            int early = early_at && now >= early_at && !locked && !hold && !rise &&
+                        stable >= DN_STABLE_N && s < dn->day_gain &&
+                        (irp || Le < 0.0f || s < Le * SD_JUMP_CHECK);
             /* a jump waits out a lockout with its old level kept, so it
              * looks the moment the lockout ends */
             cj |= cdk;
-            if (irp && ((jump && !locked) || cj || now >= look_at || g_probe_req)) {
+            if (irp && ((jump && !locked) || cj || early || now >= look_at ||
+                        g_probe_req)) {
                 why = jump ? (step ? "jump" : "near") : cj ? "color" :
-                      g_probe_req ? "requested" : "timer";
+                      g_probe_req ? "requested" : early ? "early" : "timer";
                 creep = (jump || (cj && s < A)) && !sd_stepped(R);
                 if (why[0] == 'c') {
                     if (!cdk) LOGD(MOD, "colour moved %.1f %%", (double)cdev);
                     c_next = now + c_gap;
                     c_gap = c_gap * 2 < SD_LOOK_S * 1000LL ? c_gap * 2 : SD_LOOK_S * 1000LL;
                 } else if (why[0] == 't') c_gap = SD_COLOR_GAP_MS;
+                early_at = 0;               /* any look judges it */
                 int req = g_probe_req;
                 g_probe_req = 0;
                 /* without the illuminator the scene reads no brighter: a
@@ -1722,7 +1739,10 @@ static void *dn_thread(void *arg)
                 }
                 goto look;
             }
-            if (!irp && jump && !locked) { why = "jump"; L = s; goto check; }
+            if (!irp && !locked && (jump || early)) {
+                why = jump ? "jump" : "early"; L = s;
+                goto check;
+            }
             if (now - (day_at ? day_at : boot_at) >=
                     (int64_t)(irp ? dn->heartbeat_max_s : dn->heartbeat_s) * 1000) {
                 why = irp ? "guarantee" : "timer"; L = s;
@@ -1834,6 +1854,7 @@ static void *dn_thread(void *arg)
             Nk = -1.0f;
             if (s < dn->day_gain) {
                 if (N > 0.0f && now - N_at < SD_PAIR_MS) { Nd = N; Nd_at = now; }
+                if (L >= Le * SD_JUMP_CHECK) Le = -1.0f;
                 st = S_DAY; B = -1.0f; Kf = Nq = -1.0f; hold = 0; mode_at = now;
                 lock_until = 0; lock_ms = SD_LOCK_MS;
                 LOGI(MOD, "check (%s): day, exposure %.0f < %.0f", why,
@@ -1858,8 +1879,11 @@ static void *dn_thread(void *arg)
                 if (s <= SD_FAR * dn->night_gain && !sd_exhausted(&sm)) {
                     Kf = s / N; Nf = N; Lf = L; Kf_at = now;
                 }
-            } else B = 0.0f;
-            if (why[0] != 'b') {
+            } else {
+                B = 0.0f;
+                if (why[0] == 'e') Le = L;
+            }
+            if (why[0] != 'b' && why[0] != 'e') {   /* limited on its own */
                 lock_until = now + lock_ms;
                 if (lock_ms < SD_LOCK_MAX_MS) lock_ms *= 2;
             }
@@ -1899,6 +1923,7 @@ static void *dn_thread(void *arg)
         reassert_at = why[0] == 'b' ? 0 : now + DN_REASSERT_MS;
         goto out;
     night:
+        early_at = st == S_DAY ? now + SD_EARLY_MS : irp ? 0 : now + SD_EARLY_AGAIN_MS;
         dn_switch(DN_NIGHT, g_why, dn->switch_cmd, s, A, B);
         cur = st = DN_NIGHT; mode_at = now; hold = rise = 0; s = -1.0f; stable = 0; cycled = 0;
         quiet = 0;   /* the idle linger counts from this night entry, not the last one */

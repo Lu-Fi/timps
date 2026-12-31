@@ -26,6 +26,10 @@ stub functions report `enabled=0` and fall back to whatever
 > check's `k`; near the bar a creep looks once the last dark reading predicts
 > day (`look (near)`); a lamp lit right after a check is not taken as the
 > night reference.
+> **Next release**: 90 s after the switch to night a lit level under
+> `day_gain` is asked about once (`look (early)`, without an illuminator
+> `check (early)`, not again at a level that found night): the light may have come back
+> before the night reference was learned.
 > Retired: `probe_min_gap_s`, `probe_confirm_s`, `boot_probe`,
 > `diagnose_thresholds`, the IR-ratio verdict, the trend trigger, the night
 > reference ratchet and its vetoes. The sections below that describe probes,

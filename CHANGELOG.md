@@ -36,6 +36,13 @@ semantic versioning.
   is learnt again by a later look that reads over 4 x darker, like the bar of
   a learning look. The debug line of a check that drops the bar now says
   "no bar learnt" instead of "bar kept".
+- Day/night: a light that comes back 10 to 20 s after the switch to night no
+  longer keeps night. It was learned as the night reference, so no jump
+  followed (T21, T32 and T33 in a cellar: 26 min of night with the light on).
+  A lit level under `day_gain` now starts one look 90 s after the switch,
+  without an illuminator one check, not repeated at a level that found night.
+  A night that reads above `day_gain` is unchanged. Three replay
+  families cover it (Lu-Fi/openimp#2646).
 - Recording: a write error (full card) no longer leaves an empty `.mp4` per
   GOP. A segment without video is deleted and the next open waits 5 s (#9).
 - RTSP: a request sent right after `PLAY` in the same packet is answered

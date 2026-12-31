@@ -131,7 +131,7 @@ def build(fam, pname, prof, day_gain, night_gain):
            "noise_pct": fam.get("noise_pct", 0), "day_gain": dg, "night_gain": ng, "expect": exp}
     scn["config"].setdefault("daynight.day_gain", day_gain)
     scn["config"].setdefault("daynight.night_gain", night_gain)
-    if fam.get("led", True):
+    if fam.get("led", prof.get("led", True)):
         scn["night_gain_noir"] = ko
     if any(r is not None for _, r in dr):
         scn["day_int_ratio"] = dr

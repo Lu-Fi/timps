@@ -1,0 +1,32 @@
+{
+ "name": "cellar21",
+ "camera": "cam .24 (T21, IR LEDs) in the test cellar, neighbours' infrared",
+ "map": {
+  "kind": "bare"
+ },
+ "scenes": {
+  "dark": {
+   "day": 8914,
+   "lit": 1219,
+   "dark": 1474,
+   "src": "2026-12-30 19:46 log, 12-31 night looks"
+  },
+  "room": {
+   "day": 620,
+   "lit": 563,
+   "dark": 600,
+   "src": "lit 563: 2026-12-30 19:46 log, 12-31 night looks; day and dark estimated"
+  }
+ },
+ "color": {
+  "base": [
+   300,
+   300
+  ],
+  "shift": [
+   1.0,
+   1.0
+  ],
+  "noise_pct": 0.3
+ }
+}

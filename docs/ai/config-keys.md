@@ -1366,6 +1366,10 @@ to `total_gain`.
 * **Without a switchable illuminator** (`irprobe_cmd` empty or failing) the
   camera does not look: it checks when the night level halves (held 20 s) and
   every `heartbeat_s` (4 h).
+* **Early question** (next release): 90 s after the switch to night a lit
+  level under `day_gain` starts one look, without an illuminator one check (not
+  repeated at a level that found night). It finds a light that came back before
+  the night reference was learned.
 * **Boot** is a check (one click; two in the dark).
 * **Idle-Dark** (`ir_idle_off`) is a look that lasts while nobody watches.
 

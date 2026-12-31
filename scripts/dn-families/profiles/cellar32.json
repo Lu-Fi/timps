@@ -1,0 +1,22 @@
+{
+ "name": "cellar32",
+ "camera": "cam .136 (T32, no illuminator) in the test cellar: the neighbours' infrared alone reads under day_gain",
+ "led": false,
+ "map": {
+  "kind": "bare"
+ },
+ "scenes": {
+  "dark": {
+   "day": 9875,
+   "lit": 701,
+   "dark": 701,
+   "src": "2026-12-31 01:28 log"
+  },
+  "room": {
+   "day": 150,
+   "lit": 138,
+   "dark": 138,
+   "src": "lit 138: 2026-12-30 19:55 log; day estimated"
+  }
+ }
+}
