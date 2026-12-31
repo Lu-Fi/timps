@@ -263,6 +263,7 @@ Scenario JSON (all times virtual seconds, all gains IMP [24.8] linear):
 Exit code 0 iff every run scenario passed. Output is plain text, no ANSI.
 """
 import argparse
+import io
 import json
 import math
 import os
@@ -270,6 +271,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -458,10 +460,76 @@ class IspReads:
                     self.count += 1
                 i += 16 + ln
 
+    def wait(self, timeout):
+        """sleep up to timeout seconds, but wake the moment the daemon opens the file: the driver then
+        publishes the next draw at once, so the time it has for it is the daemon's whole sample interval,
+        not what is left of a fixed sleep (the lock-step of draw n+1 with read n+1, no wall-clock race)"""
+        import select
+        if self.fd >= 0:
+            select.select([self.fd], [], [], timeout)
+        else:
+            time.sleep(timeout)
+
     def close(self):
         if self.fd >= 0:
             os.close(self.fd)
             self.fd = -1
+
+
+class FifoServe:
+    """Lock-step serving of the fake isp-m0 for noisy scenarios (#2663).
+
+    The file is a FIFO: the daemon's open() blocks until this thread has a draw for it, and the n-th open gets
+    draw n by construction, so no host load can make the daemon read a draw twice or skip one (the former
+    inotify counter raced the daemon in wall-clock time).  The thread keeps the latest base state (gain without
+    noise, mode, ratio) that the driver loop sets; the noise of draw n is applied here."""
+
+    def __init__(self, path, sim, noise, nseed):
+        self.path, self.sim, self.noise, self.nseed = path, sim, noise, nseed
+        if os.path.lexists(path):
+            os.unlink(path)
+        os.mkfifo(path)
+        self.count = 0
+        self.state = None
+        self.provider = None
+        self.stop_ev = threading.Event()
+        self.lock = threading.Lock()
+        self.th = threading.Thread(target=self.run, daemon=True)
+
+    def set(self, gain, mode, ratio):
+        with self.lock:
+            self.state = (gain, mode, ratio)
+
+    def poll(self):
+        return self.count
+
+    def wait(self, timeout):
+        time.sleep(timeout)
+
+    def run(self):
+        while not self.stop_ev.is_set():
+            try:
+                fd = os.open(self.path, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                time.sleep(0.0005)       # no reader yet (ENXIO)
+                continue
+            if self.provider:
+                _m, _ir, g, r = self.provider()
+                m = _m
+            else:
+                with self.lock:
+                    g, m, r = self.state
+            g = max(g * noise_factor(self.count, self.noise, self.nseed), 256.0)
+            try:
+                os.write(fd, (self.sim._t20_text(g, m, r) if self.sim.t20 else self.sim._plain_text(g, m, r)).encode())
+            except OSError:
+                pass
+            os.close(fd)
+            self.count += 1
+
+    def close(self):
+        self.stop_ev.set()
+        self.th.join(timeout=2)
 
 # ---------------------------------------------------------------- sim lifecycle
 
@@ -473,8 +541,9 @@ class SimRun:
                  model_illuminator=False, no_ceilings=False,
                  no_max_int=False, watch_reads=False, t41_dump=False,
                  ae_cap=None, switch_drives_led=False, switch_led_delay=0.0,
-                 ir_hook_rc=None, consumers=False, t20=None, awb=False):
+                 ir_hook_rc=None, consumers=False, t20=None, awb=False, fifo_noise=None):
         self.t20 = t20
+        self.fifo = None
         self.no_ceilings = no_ceilings
         self.no_max_int = no_max_int
         self.t41_dump = t41_dump
@@ -588,7 +657,10 @@ class SimRun:
         # very first sample the daemon takes must consume draw 0 or the whole
         # sequence is off by one in a way that depends on spawn latency.
         self.reads = None
-        if watch_reads:
+        if watch_reads and fifo_noise and not t41_dump:
+            # lock-step: the file is a FIFO served draw by draw (FifoServe)
+            self.fifo = self.reads = FifoServe(self.isp, self, *fifo_noise)
+        elif watch_reads:
             try:
                 self.reads = IspReads(self.dir)
             except (OSError, AttributeError) as e:
@@ -612,9 +684,18 @@ class SimRun:
             return self.serve_t41(gain, isp_mode, ratio)
         if self.t20:
             return self.serve_t20(gain, isp_mode, ratio)
-        u = gain_to_units(gain)
+        if self.fifo is not None:
+            self.fifo.set(gain, isp_mode, ratio)
+            return
         tmp = self.isp + ".tmp"
         with open(tmp, "w") as f:
+            f.write(self._plain_text(gain, isp_mode, ratio))
+        os.replace(tmp, self.isp)
+
+    def _plain_text(self, gain, isp_mode, ratio):
+        u = gain_to_units(gain)
+        f = io.StringIO()
+        if True:
             f.write("ISP Runing Mode : %s\n" % ("Night" if isp_mode == "night"
                                                 else "Day"))
             f.write("SENSOR analog gain : %d\n" % u)
@@ -641,7 +722,7 @@ class SimRun:
                 # the intended 1.0 if the index is to be faithful.
                 if not self.no_max_int:
                     f.write("SENSOR Max Integration Time : %d lines\n" % mx)
-        os.replace(tmp, self.isp)
+        return f.getvalue()
 
     def serve_awb(self, rg, bg):
         tmp = self.awb + ".tmp"
@@ -654,11 +735,27 @@ class SimRun:
 
     def serve_t20(self, gain, isp_mode, ratio):
         """/proc/jz/isp/isp_info of the T20 SDK, plus the GetExpr fixture"""
+        if self.fifo is not None:
+            # isp-m0 is served draw by draw by the FIFO; the side files follow the draw the driver has seen
+            self.fifo.set(gain, isp_mode, ratio)
+            gain = max(gain * noise_factor(self.fifo.count, self.fifo.noise, self.fifo.nseed), 256.0)
+        else:
+            tmp = self.isp + ".tmp"
+            with open(tmp, "w") as f:
+                f.write(self._t20_text(gain, isp_mode, ratio))
+            os.replace(tmp, self.isp)
         u = self.t20_units(gain)
         mx = self.t20.get("it_max", 2246)
         it = max(1, min(mx, int(round(ratio * mx)))) if ratio is not None else 0
-        tmp = self.isp + ".tmp"
-        with open(tmp, "w") as f:
+        self._t20_side(u, it, mx, ratio)
+
+    def _t20_text(self, gain, isp_mode, ratio):
+        """the isp-m0 text of the T20 SDK"""
+        u = self.t20_units(gain)
+        mx = self.t20.get("it_max", 2246)
+        it = max(1, min(mx, int(round(ratio * mx)))) if ratio is not None else 0
+        f = io.StringIO()
+        if True:
             f.write("****************** ISP INFO **********************\n")
             f.write("SENSOR NAME : jxf22\n")
             if ratio is not None:
@@ -675,7 +772,9 @@ class SimRun:
             f.write("ISP digital gain : 0\n")
             f.write("MAX ISP digital gain : %d\n" % self.t20.get("idg_max", 32))
             f.write("ISP AE strategy: AE_SPLIT_BALANCED\n")
-        os.replace(tmp, self.isp)
+        return f.getvalue()
+
+    def _t20_side(self, u, it, mx, ratio):
         if "isp_info_max" in self.t20:
             info = os.path.join(self.dir, "isp_info")
             with open(info + ".tmp", "w") as f:
@@ -726,6 +825,8 @@ class SimRun:
 
     def start(self, first_gain, first_ratio=None):
         self.serve(first_gain, self.initial_mode, first_ratio)
+        if self.fifo:
+            self.fifo.th.start()
         if self.watch:
             self.set_watch(0)
         self._spawn("w")
@@ -1216,7 +1317,7 @@ def run_regression(scn, binary, keep=False, scale_override=None):
                  model_illuminator=bool(scn.get("night_gain_noir")),
                  no_ceilings=bool(scn.get("no_ceilings")),
                  no_max_int=bool(scn.get("no_max_int")),
-                 watch_reads=bool(noise),
+                 watch_reads=bool(noise), fifo_noise=(noise, nseed) if noise else None,
                  t41_dump=bool(scn.get("t41_dump")),
                  ae_cap=scn.get("ae_cap_gain"),
                  switch_drives_led=bool(scn.get("switch_drives_led")),
@@ -1300,29 +1401,13 @@ def run_regression(scn, binary, keep=False, scale_override=None):
                 mode = stuck                 # dropped: the ISP holds
         return mode
 
-    fed = []
-    try:
-        m0 = scn["initial_mode"]
-        g0 = interp_gain(scn["night_gain" if m0 == "night" else "day_gain"],
-                         0, interp)
-        # draw 0 is served before the process exists, so the daemon's first
-        # sample consumes it even if that sample beats the driver's first loop
-        # iteration - otherwise the whole sequence is offset by however many
-        # reads happened during the spawn.
-        sim.start(g0 * noise_factor(0, noise, nseed), ratio_at(m0, 0))
-        step = max(0.25 / scale, 0.002)      # 250 virtual ms per driver step
-        prev_nidx, skipped = 0, 0
-        while True:
-            t = sim.vnow()
-            if t >= dur:
-                break
-            if consumers is not None:
-                sim.set_watch(watchers_at(t))
-            while ext_led and t >= ext_led[0][0]:
-                sim.set_led(ext_led.pop(0)[1])
-            if restart and t >= restart[0]:
-                sim.restart(restart[1] if len(restart) > 1 else "term")
-                restart = None
+    fs_lock = threading.Lock()
+
+    def frame_state(t):
+        """(isp mode, illuminator, base gain without noise, ratio) of scenario time t: the curve side of one
+        served frame; the FIFO thread asks it at the moment the daemon opens the file"""
+        nonlocal last_night_g
+        with fs_lock:
             m = isp_mode_now()
             # THREE optical states, not two. The illuminator is independent of
             # the IR-cut filter, so a camera in night mode with the IR switched
@@ -1337,27 +1422,55 @@ def run_regression(scn, binary, keep=False, scale_override=None):
                 curve = scn["night_gain"]
             else:
                 curve = scn["day_gain"]
+            gb = interp_gain(curve, t, interp)       # without the noise draw
+            r = ratio_at(m, t)
+            if m == "night":
+                last_night_g = (gb, r)
+            elif day_lag and last_night_g is not None:
+                sw = sim.switches()
+                if sw and sw[-1][1] == "day" and t - sw[-1][0] < day_lag:
+                    gb, r = last_night_g
+            return m, ir, gb, r
+
+    fed = []
+    try:
+        m0 = scn["initial_mode"]
+        g0 = interp_gain(scn["night_gain" if m0 == "night" else "day_gain"],
+                         0, interp)
+        # draw 0 is served before the process exists, so the daemon's first
+        # sample consumes it even if that sample beats the driver's first loop
+        # iteration - otherwise the whole sequence is offset by however many
+        # reads happened during the spawn.
+        if sim.fifo:
+            sim.fifo.provider = lambda: frame_state(sim.vnow() if sim.t0 else 0.0)
+        sim.start(g0 if sim.fifo else g0 * noise_factor(0, noise, nseed), ratio_at(m0, 0))
+        step = max(0.25 / scale, 0.002)      # 250 virtual ms per driver step
+        prev_nidx, skipped = 0, 0
+        while True:
+            t = sim.vnow()
+            if t >= dur:
+                break
+            if consumers is not None:
+                sim.set_watch(watchers_at(t))
+            while ext_led and t >= ext_led[0][0]:
+                sim.set_led(ext_led.pop(0)[1])
+            if restart and t >= restart[0]:
+                sim.restart(restart[1] if len(restart) > 1 else "term")
+                restart = None
             # The CURVE is a function of scenario time; the NOISE is a function
             # of how many samples the daemon has already taken. Both have to be
             # so, and for different reasons: a scenario writes its dawn against
             # the clock, while a draw keyed on the clock is re-rolled by every
-            # scheduling wobble (noise_factor). Serving draw n while n reads
-            # have happened means read n+1 - the next one - consumes it; the
-            # driver refreshes ~8x per daemon sample, so it is always in place.
+            # scheduling wobble (noise_factor). With a FIFO the daemon's n-th read
+            # gets draw n and the curve of that very moment (FifoServe).
+            m, ir, gb, r = frame_state(t)
             nidx = sim.reads.poll() if sim.reads else 0
-            if nidx > prev_nidx + 1:
+            if nidx > prev_nidx + 1 and not sim.fifo:
                 skipped += nidx - prev_nidx - 1
             prev_nidx = nidx
-            g = interp_gain(curve, t, interp) * noise_factor(nidx, noise, nseed)
-            g = max(g, 256.0)                # sensor floor, see gain_to_units
-            r = ratio_at(m, t)
-            if m == "night":
-                last_night_g = (g, r)
-            elif day_lag and last_night_g is not None:
-                sw = sim.switches()
-                if sw and sw[-1][1] == "day" and t - sw[-1][0] < day_lag:
-                    g, r = last_night_g
-            sim.serve(g, m, r)
+            g = max(gb * noise_factor(nidx, noise, nseed), 256.0)    # sensor floor, see gain_to_units
+            gbs = gb
+            sim.serve(gbs if sim.fifo else g, m, r)
             if sim.awb:
                 sim.serve_awb(*awb_at(t, m, ir))
             # what the machine will actually decide on: the exposure index
@@ -1365,7 +1478,10 @@ def run_regression(scn, binary, keep=False, scale_override=None):
                       else units_to_gain(sim.t20_units(g)) if sim.t20
                       else units_to_gain(gain_to_units(g)))
             fed.append((t, served * (r if r is not None else 1.0), m))
-            time.sleep(step)
+            if sim.reads:
+                sim.reads.wait(step)
+            else:
+                time.sleep(step)
         sim.stop()
 
         switches = sim.switches()

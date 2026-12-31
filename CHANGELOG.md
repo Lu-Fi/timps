@@ -6,6 +6,14 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Tests
+
+- dn-replay (Lu-Fi/openimp#2663): the noise driver wakes on the daemon's read instead of a fixed
+  sleep, so draw n+1 is in place for read n+1 on a loaded host. The pendulum rule counts day/night
+  flips only; same-mode re-switches of an ISP that keeps falling back are judged on the back-off of
+  `daynight.c` (each gap longer than the one before, until the 16 min cap), a new `pumping` check
+  that is red on a daemon without the back-off. No time limit was changed.
+
 ### Added
 
 - Encoder ROI on H.265 streams on T31 with OpenIMP 2026-12-28 or later
