@@ -214,7 +214,7 @@ def main():
                 sw, modes, dark = fn(ser, fam["duration_s"], fam.get("initial_mode", "night"))
                 if eng == "raptor" and not led:
                     dark = 0
-                pairs, pend = R.analyse(sw, truth)
+                pairs, pend, _pump = R.analyse(sw, truth)
                 wr = wrong_longest(modes, truth)
                 b = fam["bounds"]
                 ok = wr <= b["max_wrong_mode_s"] and len(sw) <= b["max_switches"] and not pend
