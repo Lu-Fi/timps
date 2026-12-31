@@ -1166,6 +1166,13 @@ check regardless of looks or lockouts. Cameras without a switchable
 illuminator (`irprobe_cmd` empty or failing) do not look; they check when the
 night level halves and every `heartbeat_s` (4 h).
 
+**The early question (next release):** a light that comes back before the
+night reference is learned becomes the reference, so no jump follows. A lit
+level under `day_gain` is therefore asked about once, 90 s after the switch to
+night: `look (early)` with an illuminator, `check (early)` without one. A
+check that finds night there (another camera's infrared) is not repeated until
+the level halves.
+
 **Tuning guidance for a user stuck in night mode during the day:** the
 historical default 300 (1.17×) asserted "day only when the day pipeline needs
 essentially no gain" — outdoor daylight. Indoors a normally lit room needs 2–3×,

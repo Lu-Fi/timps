@@ -1,0 +1,22 @@
+{
+ "name": "cellar33",
+ "camera": "cam .122 (T33, no illuminator) in the test cellar",
+ "led": false,
+ "map": {
+  "kind": "bare"
+ },
+ "scenes": {
+  "dark": {
+   "day": 49816,
+   "lit": 1574,
+   "dark": 1574,
+   "src": "2026-12-30 log and exposure"
+  },
+  "room": {
+   "day": 396,
+   "lit": 380,
+   "dark": 380,
+   "src": "day 396: exposure with the room light; lit estimated"
+  }
+ }
+}
